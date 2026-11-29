@@ -130,6 +130,8 @@ enum Baselines {
 pub(crate) struct World {
     /// The frames by server tick, oldest first: the last is the latest.
     frames: VecDeque<(u32, Frame)>,
+    /// Frames kept however old (see [`World::hold`]).
+    held: Vec<u32>,
     max_entries: u16,
     /// No full update came yet, or a frame was lost since.
     broken: bool,
@@ -153,6 +155,12 @@ const TEAM_SCORE: SendPropIdentifier = SendPropIdentifier::new("DT_Team", "m_iSc
 const TEAM_NUM: SendPropIdentifier = SendPropIdentifier::new("DT_Team", "m_iTeamNum");
 
 impl World {
+    /// Keeps the frames of `ticks` however old until the next call: an unacked full update, or
+    /// a client's last ack, is built on.
+    pub(super) fn hold(&mut self, ticks: Vec<u32>) {
+        self.held = ticks;
+    }
+
     /// Adds `add` (BLU, RED) to the teams' scores in what is written for a client from now on.
     /// Returns whether `add` changed. A client keeps what it was sent, so it then needs a full
     /// update.
@@ -287,11 +295,14 @@ impl World {
         // asked for one can still have deltas from before it.
         if let Some(base) = pe.delta {
             let from = u32::from(base).min(tick.saturating_sub(KEEP_TICKS));
-            self.frames.retain(|(t, _)| *t >= from);
+            let held = &self.held;
+            self.frames.retain(|(t, _)| *t >= from || held.contains(t));
         }
         self.frames.push_back((tick, frame));
-        if self.frames.len() > MAX_FRAMES {
-            self.frames.pop_front();
+        if self.frames.len() > MAX_FRAMES
+            && let Some(old) = self.frames.iter().position(|(t, _)| !self.held.contains(t))
+        {
+            self.frames.remove(old);
         }
     }
 

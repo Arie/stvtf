@@ -357,7 +357,13 @@ impl Hub {
         acked
     }
 
-    /// The datagram about to be flushed is a frame played, with entities.
+    /// Frames to keep however old: each client's unacked full update or last ack.
+    pub(super) fn frames_built_on(&self) -> Vec<u32> {
+        let active = self.clients.values().filter(|c| c.phase == Phase::Active);
+        active.filter_map(|c| if c.keyed.is_some() { c.frames.front().copied() } else { c.acked }).collect()
+    }
+
+    /// The datagram about to be flushed is a played frame.
     pub(super) fn play(&mut self, frame: Played) {
         self.frame = Some(frame);
     }

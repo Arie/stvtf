@@ -212,6 +212,13 @@ impl View<'_> {
 }
 
 impl Stage<'_> {
+    /// Keeps the frames of `ticks` however old, in place of those held before (see `World::hold`).
+    pub(crate) fn hold_frames(&mut self, ticks: Vec<u32>) {
+        if let Some(world) = &mut self.scene.world {
+            world.hold(ticks);
+        }
+    }
+
     /// Sets the last round event, for a decoder that starts from a checkpoint.
     pub(crate) fn set_round_event(&mut self, event: Option<BitBuf>) {
         self.scene.round = event;

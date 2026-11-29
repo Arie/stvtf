@@ -16,7 +16,9 @@ impl Player<'_> {
     /// get a full update of their own instead.
     pub(super) fn play_frame(&mut self, want: &Want) {
         self.shoot(want);
+        let keyed = self.relay.hub().frames_built_on();
         let Some(c) = &mut self.cur else { return };
+        c.dec.scene_mut().hold_frames(keyed);
         let base = c.next_frame().and_then(|d| c.dec.entities(d));
         // With baselines of its own every frame is written anew, from what each client acked.
         let floor = if c.dec.scene().own_baselines() { None } else { self.floor };

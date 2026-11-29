@@ -200,3 +200,43 @@ fn a_client_that_lost_its_full_update_gets_the_next_reliably() {
     c.ack(tick);
     assert_eq!(c.keys_lost, 0);
 }
+
+/// A full update's frame is kept until it is acked, so the next frame is a delta from it.
+#[test]
+fn a_full_update_acked_late_is_still_built_on() {
+    let mut b = bench_with_one_in();
+    b.client_state().set_phase(Phase::WaitingFull, Instant::now());
+    let c = upward_until(four_frames_kept);
+    let mut reader = upward_until(four_frames_kept);
+    let (relay, c, want) = relay_playing(&mut b, c, 0);
+    relay.hub().start_playing();
+    let mut p = Player::new(&relay);
+    p.cur = Some(c);
+    relay.hub().clients.values_mut().next().unwrap().keys_lost = 1;
+    let _ = p.send_keyframe(0.015);
+    let key = *relay.hub().clients.values().next().unwrap().frames.back().unwrap();
+    // Four seconds of frames while the transfer is on its way.
+    for _ in 0..270 {
+        while p.cur.as_mut().unwrap().next_tick() == Some(NOT_A_FRAME) {
+            p.cur.as_mut().unwrap().skip_next();
+        }
+        p.play_frame(&want);
+    }
+    sent_unreliably(&b, &mut reader);
+    {
+        let mut hub = relay.hub();
+        let c = hub.clients.values_mut().next().unwrap();
+        assert_eq!((c.phase, c.acked), (Phase::Active, None), "it still waits for the transfer");
+        c.outgoing = None;
+        c.queue.clear();
+        c.ack(key);
+    }
+    while p.cur.as_mut().unwrap().next_tick() == Some(NOT_A_FRAME) {
+        p.cur.as_mut().unwrap().skip_next();
+    }
+    p.play_frame(&want);
+    let sent = sent_unreliably(&b, &mut reader);
+    let entities = sent.iter().flatten().filter(|id| u32::from(**id) == messages::SVC_PACKETENTITIES).count();
+    assert_eq!(entities, 1, "the next frame's entities, from the full update: {sent:?}");
+    assert_eq!(relay.hub().clients.values().next().unwrap().phase, Phase::Active);
+}
