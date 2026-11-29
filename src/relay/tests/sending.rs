@@ -236,6 +236,19 @@ fn a_datagram_without_entities_leaves_its_table_changes_for_the_next() {
     assert!(c.with_tables_unacked(12, &messages::tick(3)).is_some(), "before its next entities");
 }
 
+/// A table change the relay adds itself (a beam's model) goes reliably only. A demo's change to
+/// the same table could come in a datagram first, so it also goes before the next entities.
+#[test]
+fn a_table_change_sent_reliably_only_goes_before_the_next_entities() {
+    let (mut hub, active) = hub_with_one_in();
+    hub.start_playing();
+    let (change, stream) = (messages::tick(1), messages::tick(2));
+    hub.add_table_changes(std::slice::from_ref(&change));
+    let c = hub.clients.get_mut(&active).unwrap();
+    let sent = c.with_tables_unacked(5, &stream).expect("before the entities");
+    assert_eq!(sent.nbits(), change.nbits() + stream.nbits());
+}
+
 /// A client that leaves the game no longer waits for the full update it was being sent, and a
 /// new signon forgets the ones it lost.
 #[test]

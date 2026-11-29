@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 
-use super::client::{Client, Phase};
+use super::client::{Client, Phase, TableChange};
 use crate::net::bits::BitBuf;
 use crate::net::messages::Signon;
 
@@ -107,12 +107,17 @@ impl Backlog {
                     c.cursor += 1;
                     if queue {
                         c.queue.push(msg.clone());
-                        c.tables_unacked.push((None, msg.clone()));
+                        c.tables_unacked.push(TableChange { first: None, in_datagram: true, msg: msg.clone() });
                     }
                 }
                 Delivery::Reliably if c.phase != Phase::Signon && at_end => {
                     c.queue.push(msg.clone());
                     c.cursor += 1;
+                    // Before its next entities too: a demo's change to the same table could
+                    // come in a datagram first.
+                    if c.phase == Phase::Active {
+                        c.tables_unacked.push(TableChange { first: None, in_datagram: false, msg: msg.clone() });
+                    }
                 }
                 _ => c.pump(self),
             }

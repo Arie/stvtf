@@ -26,6 +26,15 @@ pub(super) enum Phase {
     Active,
 }
 
+/// A string table change a client has not acked.
+pub(super) struct TableChange {
+    /// The first frame it went with, or was left out of.
+    pub(super) first: Option<u32>,
+    /// It came in a played datagram.
+    pub(super) in_datagram: bool,
+    pub(super) msg: BitBuf,
+}
+
 pub(super) struct Client {
     pub(super) name: String,
     pub(super) challenge: u32,
@@ -83,7 +92,7 @@ pub(super) struct Client {
     pub(super) key_place: Option<u64>,
     /// Table changes that go before its entities until it acks a frame that had them (else
     /// `GetClassBaseline failed`).
-    pub(super) tables_unacked: Vec<(Option<u32>, BitBuf)>,
+    pub(super) tables_unacked: Vec<TableChange>,
     /// It keeps what it has while the backlog is rebuilt (see [`Hub::hold_in_game`]): it gets
     /// none of the new entries.
     ///
@@ -182,7 +191,7 @@ impl Client {
             self.frames.retain(|t| *t >= tick);
             (self.acked, self.keyed) = (Some(tick), None);
             self.keys_lost = 0;
-            self.tables_unacked.retain(|(first, _)| first.is_none_or(|f| f > tick));
+            self.tables_unacked.retain(|t| t.first.is_none_or(|f| f > tick));
         }
     }
 
@@ -199,7 +208,7 @@ impl Client {
     /// acked yet. None when there are none to add.
     pub(super) fn with_tables_unacked(&mut self, tick: u32, stream: &BitBuf) -> Option<BitBuf> {
         let again: Vec<&BitBuf> =
-            self.tables_unacked.iter().filter(|(first, _)| first.is_some()).map(|t| &t.1).collect();
+            self.tables_unacked.iter().filter(|t| t.first.is_some() || !t.in_datagram).map(|t| &t.msg).collect();
         let out = (!again.is_empty()).then(|| {
             let mut w = crate::net::bits::BitWriter::new();
             for t in again {
@@ -209,7 +218,7 @@ impl Client {
             w.finish()
         });
         for t in &mut self.tables_unacked {
-            t.0.get_or_insert(tick);
+            t.first.get_or_insert(tick);
         }
         out
     }
@@ -217,7 +226,7 @@ impl Client {
     /// Frame `tick` went without its table changes: they go before its next entities.
     pub(super) fn tables_left_out(&mut self, tick: u32) {
         for t in &mut self.tables_unacked {
-            t.0.get_or_insert(tick);
+            t.first.get_or_insert(tick);
         }
     }
 
