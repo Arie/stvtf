@@ -221,6 +221,7 @@ fn a_client_handed_over_is_heard_and_sent_on_from_where_its_connection_was() {
     }
     let late: SocketAddr = "127.0.0.1:2".parse().unwrap();
     b.hub.clients.insert(late, Client::new("late".into(), 9, 9, now));
+    b.hub.out.split_group = 7;
     let h = b.hub.hand_over(None);
     assert_eq!(h.clients(), 1, "the one in the game");
     assert!(b.hub.silent && b.hub.clients.is_empty());
@@ -230,6 +231,7 @@ fn a_client_handed_over_is_heard_and_sent_on_from_where_its_connection_was() {
     let c = &next.clients[&b.addr];
     assert_eq!((c.out_seq, c.rx.in_seq, c.in_reliable_state, c.phase), (40, 12, 0b101, Phase::WaitingFull));
     assert_eq!(c.challenge, b.challenge);
+    assert_eq!(next.out.split_group, 7, "a client drops a split packet with the id of its last");
     b.hub = next;
     b.client_sends(13, &messages::tick(5));
     assert_eq!(b.client_state().rx.in_seq, 13);

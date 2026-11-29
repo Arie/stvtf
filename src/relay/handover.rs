@@ -29,6 +29,9 @@ pub struct Handover {
     build: String,
     /// Where playback was; none when no demo played.
     pub(super) played: Option<Played>,
+    /// The id of the last split packet sent: a client drops one with the id of the last it got.
+    #[serde(default)]
+    split_group: i32,
 }
 
 impl Handover {
@@ -157,7 +160,15 @@ impl Hub {
                 gate: e.gate.map(|g| g as u8),
             })
             .collect();
-        Handover { clients, backlog, map: self.admission.map.clone(), build: self.admission.build.clone(), played }
+        let split_group = self.out.split_group;
+        Handover {
+            clients,
+            backlog,
+            map: self.admission.map.clone(),
+            build: self.admission.build.clone(),
+            played,
+            split_group,
+        }
     }
 
     /// Takes in the clients of `h`: each has all of its backlog and waits for a full update.
@@ -177,6 +188,7 @@ impl Hub {
         self.backlog = backlog;
         self.admission.map.clone_from(&h.map);
         self.admission.build.clone_from(&h.build);
+        self.out.split_group = h.split_group;
         for hc in &h.clients {
             let mut c = Client::new(hc.name.clone(), hc.challenge, hc.nonce, now);
             c.out_seq = hc.out_seq;
