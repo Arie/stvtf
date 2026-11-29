@@ -252,7 +252,10 @@ impl Client {
                         ready |= s >= Signon::Spawn && self.phase == Phase::Signon && self.gate.is_none();
                     }
                     ClientMsg::Tick(messages::FULL_UPDATE_TICK) => {
-                        ready |= self.phase == Phase::Active && now.duration_since(self.since) > FULL_UPDATE_GRACE;
+                        // Not while one is on its way.
+                        ready |= self.phase == Phase::Active
+                            && self.keyed.is_none()
+                            && now.duration_since(self.since) > FULL_UPDATE_GRACE;
                     }
                     ClientMsg::Tick(tick) => {
                         if let Ok(tick) = u32::try_from(tick) {
