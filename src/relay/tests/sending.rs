@@ -304,3 +304,25 @@ fn a_full_update_in_a_later_transfer_holds_its_ack_back() {
     c.ack(10);
     assert_eq!(c.acked, Some(10));
 }
+
+/// A table change goes before the entities until its reliable copy has arrived too: coming
+/// after a newer change, that copy sets the table back until the newer one's own copy.
+#[test]
+fn a_table_change_goes_before_the_entities_until_its_reliable_copy_arrived() {
+    use crate::relay::client::TableChange;
+    let mut c = Client::new("a".into(), 1, 1, Instant::now());
+    c.keyed_at(10, Instant::now());
+    c.ack(10);
+    let (change, stream) = (messages::tick(1), messages::tick(2));
+    c.queue.push(change.clone());
+    let place = c.reliable_place();
+    c.tables_unacked.push(TableChange { first: None, in_datagram: true, place, msg: change });
+    assert!(c.with_tables_unacked(11, &stream).is_none(), "the datagram has it");
+    c.sent_frame(11);
+    c.ack(11);
+    assert!(c.with_tables_unacked(12, &stream).is_some(), "its reliable copy is still to come");
+    c.sent_frame(12);
+    gets_a_transfer(&mut c, &mut 1);
+    c.ack(12);
+    assert!(c.with_tables_unacked(13, &stream).is_none());
+}

@@ -32,6 +32,8 @@ pub(super) struct TableChange {
     pub(super) first: Option<u32>,
     /// It came in a played datagram.
     pub(super) in_datagram: bool,
+    /// Its place among the reliable messages (see [`Client::reliable_place`]).
+    pub(super) place: u64,
     pub(super) msg: BitBuf,
 }
 
@@ -90,8 +92,8 @@ pub(super) struct Client {
     reliable_got: u64,
     /// The place of its full update among the reliable messages, if it went reliably.
     pub(super) key_place: Option<u64>,
-    /// Table changes that go before its entities until it acks a frame that had them (else
-    /// `GetClassBaseline failed`).
+    /// Table changes that go before its entities until it acks a frame that had them and has
+    /// their reliable copies (else `GetClassBaseline failed`).
     pub(super) tables_unacked: Vec<TableChange>,
     /// It keeps what it has while the backlog is rebuilt (see [`Hub::hold_in_game`]): it gets
     /// none of the new entries.
@@ -191,7 +193,9 @@ impl Client {
             self.frames.retain(|t| *t >= tick);
             (self.acked, self.keyed) = (Some(tick), None);
             self.keys_lost = 0;
-            self.tables_unacked.retain(|t| t.first.is_none_or(|f| f > tick));
+            // A reliable copy still to come would set the table back to an older change.
+            let got = self.reliable_got;
+            self.tables_unacked.retain(|t| t.first.is_none_or(|f| f > tick) || t.place > got);
         }
     }
 
