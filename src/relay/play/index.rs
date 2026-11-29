@@ -97,6 +97,8 @@ pub(super) struct Index {
     pub(super) path: PathBuf,
     marks: Mutex<Vec<Arc<Checkpoint>>>,
     stop: AtomicBool,
+    /// It got to the end of what is written.
+    caught_up: AtomicBool,
 }
 
 /// The indexes in use, by demo file: relays playing the same demo (rooms on one match) share one.
@@ -118,8 +120,12 @@ impl Index {
 
     /// Starts indexing the demo at `path`; it stops when the index is dropped.
     fn start(path: &Path) -> Arc<Index> {
-        let index =
-            Arc::new(Index { path: path.to_owned(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+        let index = Arc::new(Index {
+            path: path.to_owned(),
+            marks: Mutex::new(Vec::new()),
+            stop: AtomicBool::new(false),
+            caught_up: AtomicBool::new(false),
+        });
         let weak = Arc::downgrade(&index);
         let path = path.to_owned();
         std::thread::spawn(move || {
@@ -141,6 +147,21 @@ impl Index {
     }
 }
 
+/// Checkpoints of a demo, made before its relay plays it.
+pub struct Warm(Arc<Index>);
+
+impl Warm {
+    /// Starts making the checkpoints of `demo`, or joins a relay that plays it.
+    pub fn of(demo: &Path) -> Warm {
+        Warm(Index::shared(demo))
+    }
+
+    /// Whether indexing has reached the end of what was written.
+    pub fn ready(&self) -> bool {
+        self.0.caught_up.load(Ordering::Relaxed)
+    }
+}
+
 impl Drop for Index {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -157,8 +178,14 @@ fn index_demo(path: &Path, index: &Weak<Index>, every: u32) -> Result<()> {
             return Ok(());
         }
         match c.next_tick() {
-            None if c.ended => return Ok(()),
-            None => std::thread::sleep(WAIT),
+            None if c.ended => {
+                ix.caught_up.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+            None => {
+                ix.caught_up.store(true, Ordering::Relaxed);
+                std::thread::sleep(WAIT);
+            }
             Some(NOT_A_FRAME) => c.skip_next(),
             Some(_) => {
                 c.decode();
@@ -258,7 +285,12 @@ mod tests {
     #[test]
     fn a_cursor_from_a_checkpoint_is_as_one_from_the_start_there() {
         let path = crate::testing::fixture("pl_upward.dem");
-        let index = Arc::new(Index { path: path.clone(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+        let index = Arc::new(Index {
+            path: path.clone(),
+            marks: Mutex::new(Vec::new()),
+            stop: AtomicBool::new(false),
+            caught_up: AtomicBool::new(false),
+        });
         index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
         let marks = index.marks.lock().unwrap().clone();
         let mut whole = Cursor::open_detached(&path).unwrap();
@@ -278,11 +310,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_demo_warmed_is_ready_once_its_checkpoints_reach_its_end() {
+        let warm = Warm::of(&crate::testing::fixture("pl_upward.dem"));
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !warm.ready() {
+            assert!(std::time::Instant::now() < until, "never ready");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(warm.0.before(i64::MAX).is_some());
+    }
+
     /// Through JSON, as a relay hands it to the next process.
     #[test]
     fn a_checkpoint_handed_over_restores_as_it_was() {
         let path = crate::testing::fixture("pl_upward.dem");
-        let index = Arc::new(Index { path: path.clone(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+        let index = Arc::new(Index {
+            path: path.clone(),
+            marks: Mutex::new(Vec::new()),
+            stop: AtomicBool::new(false),
+            caught_up: AtomicBool::new(false),
+        });
         index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
         let mark = index.before(i64::MAX).unwrap();
         let handed = serde_json::to_string(&mark.handed().unwrap()).unwrap();
@@ -292,7 +340,12 @@ mod tests {
         assert_eq!(a.dec.world_compared(), b.dec.world_compared());
         // A player's own demo has baselines of its own, which are not handed over.
         let pov = crate::testing::fixture("pov_koth_viaduct.dem");
-        let index = Arc::new(Index { path: pov.clone(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+        let index = Arc::new(Index {
+            path: pov.clone(),
+            marks: Mutex::new(Vec::new()),
+            stop: AtomicBool::new(false),
+            caught_up: AtomicBool::new(false),
+        });
         index_demo(&pov, &Arc::downgrade(&index), 300).unwrap();
         assert!(index.before(i64::MAX).unwrap().handed().is_none());
     }
@@ -305,8 +358,12 @@ mod tests {
         // A player's own: its entities enter on baselines of its own, which a checkpoint keeps.
         let pov = crate::testing::fixture("pov_koth_viaduct.dem");
         for path in [demo, live, pov] {
-            let index =
-                Arc::new(Index { path: path.clone(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+            let index = Arc::new(Index {
+                path: path.clone(),
+                marks: Mutex::new(Vec::new()),
+                stop: AtomicBool::new(false),
+                caught_up: AtomicBool::new(false),
+            });
             index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
             let marks = index.marks.lock().unwrap().clone();
             assert!(marks.len() >= 3, "{}: {} checkpoints", path.display(), marks.len());

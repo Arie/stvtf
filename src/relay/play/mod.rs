@@ -31,6 +31,7 @@ mod shot;
 mod tuning;
 mod voice;
 
+pub use self::index::Warm;
 pub use self::light::Light;
 pub use self::names::Names;
 pub use self::notes::Note;
