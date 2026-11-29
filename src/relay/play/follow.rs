@@ -58,7 +58,13 @@ impl Player<'_> {
             let from =
                 from.filter_map(|a| Some((a, with_entities(&bits, &life, &c.dec.scene().entities_from(a)?)))).collect();
             let stripped = without_entities(&bits, &life);
-            hub.play(Played { tick: c.dec.server_tick(), base, from, bare: stripped, rewritten });
+            hub.play(Played { tick: c.dec.server_tick(), base, from, bare: stripped, rewritten, entities: true });
+        } else {
+            // No entities: its table changes go before the next frame's. An ack of the last
+            // frame is not an ack of them: the tick after.
+            let (tick, stripped) = (c.dec.server_tick() + 1, without_entities(&bits, &life));
+            let from = std::collections::HashMap::new();
+            hub.play(Played { tick, base: None, from, bare: stripped, rewritten: false, entities: false });
         }
         hub.upstream_stream(&bits, Part::Unreliable, &life);
         hub.upstream_flush();

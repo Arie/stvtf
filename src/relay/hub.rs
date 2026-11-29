@@ -66,13 +66,24 @@ pub(super) struct Played {
     pub(super) bare: BitBuf,
     /// Whether its own entities are for no client (see `decode::world`): only those in `from` are.
     pub(super) rewritten: bool,
+    /// Whether it has entities. One without goes to every client as `bare`, its table changes
+    /// before their next entities.
+    pub(super) entities: bool,
 }
 
 impl Played {
     /// The frame as `c` can take it: its entities as a delta from the frame `c` acked. If `c`
     /// acked none, or no delta from that frame was written, it gets the frame without entities,
     /// and waits for another full update unless its last is still within [`KEY_WAIT`].
-    fn for_client<'a>(&'a self, c: &mut Client, played: Option<&'a BitBuf>, now: Instant) -> Option<&'a BitBuf> {
+    pub(super) fn for_client<'a>(
+        &'a self,
+        c: &mut Client,
+        played: Option<&'a BitBuf>,
+        now: Instant,
+    ) -> Option<&'a BitBuf> {
+        if !self.entities {
+            return Some(&self.bare);
+        }
         let stream = match (self.base, c.acked) {
             (None, _) => {
                 c.keyed_at(self.tick, now);
@@ -500,8 +511,8 @@ impl Hub {
                     Some(f) => f.for_client(c, tail.as_ref(), now),
                     None => tail.as_ref(),
                 };
-                // With entities: the table changes it has not acked go before them again. Without:
-                // the frame's own changes were left out, and go before its next entities.
+                // Unacked table changes go before its entities; a frame without entities leaves
+                // them for the next.
                 let again = match (&frame, tail) {
                     (Some(f), Some(t)) if std::ptr::eq(t, &raw const f.bare) => {
                         c.tables_left_out(f.tick);

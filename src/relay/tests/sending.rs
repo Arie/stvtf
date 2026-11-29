@@ -216,6 +216,26 @@ fn an_ack_counts_while_other_reliable_data_is_on_its_way() {
     assert_eq!(c.acked, None);
 }
 
+/// A played datagram without entities goes without its table changes: alone, a game client
+/// misplaces one after a lost one. They go before the next entities.
+#[test]
+fn a_datagram_without_entities_leaves_its_table_changes_for_the_next() {
+    use crate::relay::hub::Played;
+    let (mut hub, active) = hub_with_one_in();
+    hub.start_playing();
+    let c = hub.clients.get_mut(&active).unwrap();
+    c.keyed_at(10, Instant::now());
+    c.ack(10);
+    let (bits, life) = datagram_with_table_change();
+    let from = std::collections::HashMap::new();
+    hub.play(Played { tick: 11, base: None, from, bare: messages::tick(2), rewritten: false, entities: false });
+    hub.upstream_stream(&bits, Part::Unreliable, &life);
+    hub.upstream_flush();
+    let c = hub.clients.get_mut(&active).unwrap();
+    assert_eq!(c.acked, Some(10), "it keeps the frame it has");
+    assert!(c.with_tables_unacked(12, &messages::tick(3)).is_some(), "before its next entities");
+}
+
 /// A client that leaves the game no longer waits for the full update it was being sent, and a
 /// new signon forgets the ones it lost.
 #[test]
