@@ -163,6 +163,11 @@ impl Player<'_> {
                 laser: self.laser,
                 models: self.models.with(&c.dec),
                 match_laser: self.match_laser.clone(),
+                checkpoint: self
+                    .index
+                    .as_ref()
+                    .filter(|i| i.path == c.path)
+                    .and_then(|i| i.before(c.tick())?.handed().map(Box::new)),
             });
         let h = self.relay.hub().hand_over(played);
         tracing::info!("relay: :{} {} clients handed over", self.relay.port(), h.clients());

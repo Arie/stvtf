@@ -12,7 +12,7 @@ use super::backlog::Backlog;
 use super::client::{Client, Phase};
 use super::hub::Hub;
 use super::out::Empty;
-use crate::decode::ModelsSent;
+use crate::decode::{ModelsSent, Placed};
 use crate::net::bits::{BitBuf, BitReader};
 use crate::net::messages::{self, Signon};
 
@@ -68,6 +68,43 @@ pub(super) struct Played {
     pub(super) laser: Option<u16>,
     pub(super) models: ModelsSent,
     pub(super) match_laser: Option<PathBuf>,
+    /// A checkpoint of the demo at or before `tick`: the next relay decodes on from it, not from
+    /// the demo's start.
+    #[serde(default)]
+    pub(super) checkpoint: Option<Box<HandedCheckpoint>>,
+}
+
+/// Bits in base64, and how many.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub(super) struct HandedBits {
+    bits: String,
+    nbits: usize,
+}
+
+impl HandedBits {
+    pub(super) fn of(b: &BitBuf) -> Self {
+        HandedBits { bits: base64::engine::general_purpose::STANDARD.encode(b.bytes()), nbits: b.nbits() }
+    }
+
+    pub(super) fn bits(&self) -> Option<BitBuf> {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&self.bits).ok()?;
+        (self.nbits <= bytes.len() * 8).then(|| BitReader::slice(&bytes, 0..self.nbits))
+    }
+}
+
+/// A [`Checkpoint`](super::play::Checkpoint) as handed over.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub(super) struct HandedCheckpoint {
+    pub(super) tick: u32,
+    pub(super) pos: u64,
+    pub(super) tables: Vec<HandedBits>,
+    pub(super) key: HandedBits,
+    pub(super) since: Vec<(u32, HandedBits)>,
+    pub(super) first: Option<i64>,
+    pub(super) offset: i64,
+    pub(super) paused: bool,
+    pub(super) round: Option<HandedBits>,
+    pub(super) placed: Placed,
 }
 
 /// Clients were taken over, and where their playback was, if a demo played.

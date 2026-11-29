@@ -100,7 +100,7 @@ pub(crate) struct BeamModel {
 /// Where a game client puts each `instancebaseline` entry, by server index. An entry with an
 /// index past the end of the client's table goes at its end. Baselines are found by name, so
 /// moving them is safe.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Placed {
     table: Option<u8>,
     at: HashMap<u16, u16>,

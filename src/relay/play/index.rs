@@ -20,6 +20,7 @@ use super::tuning::{NOT_A_FRAME, RECENT};
 use crate::Result;
 use crate::decode::{Baselines, Placed};
 use crate::net::bits::BitBuf;
+use crate::relay::handover::{HandedBits, HandedCheckpoint};
 use crate::sync::lock;
 
 /// Server ticks between checkpoints: 30 s on a 66-tick server.
@@ -49,6 +50,42 @@ pub(super) struct Checkpoint {
 }
 
 impl Checkpoint {
+    /// As handed to the next process. None with baselines of the stream's own.
+    pub(in crate::relay) fn handed(&self) -> Option<HandedCheckpoint> {
+        self.baselines.is_none().then(|| HandedCheckpoint {
+            tick: self.tick,
+            pos: self.pos,
+            tables: self.tables.iter().map(|t| HandedBits::of(t)).collect(),
+            key: HandedBits::of(&self.key),
+            since: self.since.iter().map(|(t, f)| (*t, HandedBits::of(f))).collect(),
+            first: self.first,
+            offset: self.offset,
+            paused: self.paused,
+            round: self.round.as_ref().map(HandedBits::of),
+            placed: self.placed.clone(),
+        })
+    }
+
+    /// One handed over by the process before. None if it does not read.
+    pub(in crate::relay) fn taken(h: &HandedCheckpoint) -> Option<Checkpoint> {
+        Some(Checkpoint {
+            tick: h.tick,
+            pos: h.pos,
+            tables: h.tables.iter().map(|t| t.bits().map(Arc::new)).collect::<Option<_>>()?,
+            key: h.key.bits()?,
+            since: h.since.iter().map(|(t, f)| Some((*t, f.bits()?))).collect::<Option<_>>()?,
+            first: h.first,
+            offset: h.offset,
+            paused: h.paused,
+            round: match &h.round {
+                Some(r) => Some(r.bits()?),
+                None => None,
+            },
+            placed: h.placed.clone(),
+            baselines: None,
+        })
+    }
+
     /// The string table changes up to it, as a client given them would have them.
     pub(super) fn tables(&self) -> Vec<BitBuf> {
         super::cursor::owned(&self.tables)
@@ -239,6 +276,25 @@ mod tests {
                 assert_eq!(a.get(i), Some(e), "entity {i} at tick {}", mark.tick);
             }
         }
+    }
+
+    /// Through JSON, as a relay hands it to the next process.
+    #[test]
+    fn a_checkpoint_handed_over_restores_as_it_was() {
+        let path = crate::testing::fixture("pl_upward.dem");
+        let index = Arc::new(Index { path: path.clone(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+        index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
+        let mark = index.before(i64::MAX).unwrap();
+        let handed = serde_json::to_string(&mark.handed().unwrap()).unwrap();
+        let taken = Checkpoint::taken(&serde_json::from_str(&handed).unwrap()).unwrap();
+        let (a, b) = (Cursor::restore(&path, &taken).unwrap(), Cursor::restore(&path, &mark).unwrap());
+        assert_eq!((a.dec.server_tick(), a.next_pos), (b.dec.server_tick(), b.next_pos));
+        assert_eq!(a.dec.world_compared(), b.dec.world_compared());
+        // A player's own demo has baselines of its own, which are not handed over.
+        let pov = crate::testing::fixture("pov_koth_viaduct.dem");
+        let index = Arc::new(Index { path: pov.clone(), marks: Mutex::new(Vec::new()), stop: AtomicBool::new(false) });
+        index_demo(&pov, &Arc::downgrade(&index), 300).unwrap();
+        assert!(index.before(i64::MAX).unwrap().handed().is_none());
     }
 
     #[test]

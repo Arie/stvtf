@@ -1,6 +1,7 @@
 //! Which demo plays: opening it, going on into the next, taking over from the process before.
 
 use std::ops::ControlFlow;
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::Player;
@@ -10,7 +11,7 @@ use crate::decode::{BeamModel, ModelsSent};
 use crate::error::bail;
 use crate::relay::handover::{Played, TakenOver};
 use crate::relay::play::cursor::{Cursor, owned};
-use crate::relay::play::index::Index;
+use crate::relay::play::index::{Checkpoint, Index};
 use crate::relay::play::tuning::{NAP, NOT_A_FRAME, PAST_INDEXES, RETRY};
 use crate::relay::play::{Playback, Want, light, names, notes};
 
@@ -197,7 +198,8 @@ impl Player<'_> {
     pub(super) fn go_on_from(&mut self, played: Played) -> Result<()> {
         let took = Instant::now();
         let index = Index::shared(&played.demo);
-        let mut c = match index.before(played.tick) {
+        let handed = || played.checkpoint.as_ref().and_then(|c| Checkpoint::taken(c)).map(Arc::new);
+        let mut c = match index.before(played.tick).or_else(handed) {
             Some(m) => Cursor::restore(&played.demo, &m)?,
             None => Cursor::open_detached(&played.demo)?,
         };
