@@ -198,8 +198,9 @@ impl Player<'_> {
     pub(super) fn go_on_from(&mut self, played: Played) -> Result<()> {
         let took = Instant::now();
         let index = Index::shared(&played.demo);
-        let handed = || played.checkpoint.as_ref().and_then(|c| Checkpoint::taken(c)).map(Arc::new);
-        let mut c = match index.before(played.tick).or_else(handed) {
+        // The later of the checkpoint handed over and the index's own.
+        let handed = played.checkpoint.as_ref().and_then(|c| Checkpoint::taken(c)).map(Arc::new);
+        let mut c = match index.before(played.tick).into_iter().chain(handed).max_by_key(|m| m.tick) {
             Some(m) => Cursor::restore(&played.demo, &m)?,
             None => Cursor::open_detached(&played.demo)?,
         };
