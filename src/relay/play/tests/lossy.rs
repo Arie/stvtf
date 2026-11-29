@@ -292,3 +292,55 @@ fn a_table_change_goes_with_every_frame_until_one_is_acked() {
     assert!(quiet, "acked: frames without it");
     assert_eq!(relay.hub().clients.values().next().unwrap().tables_unacked.len(), 0);
 }
+
+/// Frames without entities carry no table change: alone after a lost one, TF2 misplaces it
+/// (`GetDynamicBaseline: FindStringIndex failed`).
+#[test]
+fn a_client_without_entities_gets_no_table_change_alone() {
+    let mut b = bench_with_one_in();
+    b.client_state().set_phase(Phase::WaitingFull, Instant::now());
+    let c = upward_until(four_frames_kept);
+    let mut reader = upward_until(four_frames_kept);
+    let (relay, c, want) = relay_playing(&mut b, c, 0);
+    relay.hub().start_playing();
+    let mut p = Player::new(&relay);
+    p.cur = Some(c);
+    let _ = p.send_keyframe(0.015);
+    let mut frame = |p: &mut Player<'_>| {
+        while p.cur.as_mut().unwrap().next_tick() == Some(NOT_A_FRAME) {
+            p.cur.as_mut().unwrap().skip_next();
+        }
+        p.play_frame(&want);
+        sent_within(&b, &mut reader, Duration::from_millis(2)).concat()
+    };
+    let table = |ids: &[u8]| ids.iter().filter(|id| u32::from(**id) == messages::SVC_UPDATESTRINGTABLE).count();
+    let unacked = |relay: &Relay| relay.hub().clients.values().next().unwrap().tables_unacked.len();
+    // Its full update stays unacked, up to a frame with a table change.
+    let entities = |ids: &[u8]| ids.iter().any(|id| u32::from(*id) == messages::SVC_PACKETENTITIES);
+    let mut changes = 0;
+    for _ in 0..3000 {
+        for c in relay.hub().clients.values_mut() {
+            c.keyed = Some(Instant::now());
+        }
+        let ids = frame(&mut p);
+        // The demo's own full updates go to it whole.
+        if entities(&ids) {
+            continue;
+        }
+        assert_eq!(table(&ids), 0, "a table change alone: {ids:?}");
+        changes = unacked(&relay);
+        if changes > 0 {
+            break;
+        }
+    }
+    assert!(changes > 0, "the demo has a table change");
+    // It acks the full update: the change comes before its next entities.
+    for c in relay.hub().clients.values_mut() {
+        c.got_all_reliably();
+        let key = *c.frames.back().unwrap();
+        c.ack(key);
+    }
+    let ids = frame(&mut p);
+    assert!(entities(&ids), "{ids:?}");
+    assert!(table(&ids) >= changes, "{ids:?}");
+}

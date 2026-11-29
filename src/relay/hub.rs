@@ -498,8 +498,13 @@ impl Hub {
                     Some(f) => f.for_client(c, tail.as_ref(), now),
                     None => tail.as_ref(),
                 };
-                // With entities: the table changes it has not acked go before them again.
+                // With entities: the table changes it has not acked go before them again. Without:
+                // the frame's own changes were left out, and go before its next entities.
                 let again = match (&frame, tail) {
+                    (Some(f), Some(t)) if std::ptr::eq(t, &raw const f.bare) => {
+                        c.tables_left_out(f.tick);
+                        None
+                    }
                     (Some(f), Some(t)) if c.frames.back() == Some(&f.tick) => c.with_tables_unacked(f.tick, t),
                     _ => None,
                 };

@@ -324,13 +324,14 @@ pub(super) fn with_entities(bits: &BitBuf, life: &Lifecycle, entities: &BitBuf) 
     w.finish()
 }
 
-/// A frame for a client staying at the frame it has: no entities, tick or effects on entities
-/// (TF2 draws those on whatever it has at that index).
+/// A frame for a client staying at the frame it has: no entities, tick, effects on entities or
+/// table changes (TF2 misplaces one after a lost one; they go before its next entities).
 pub(super) fn without_entities(bits: &BitBuf, life: &Lifecycle) -> BitBuf {
     without(bits, life, |s| {
         matches!(
             u32::from(s.id),
             messages::SVC_PACKETENTITIES
+                | messages::SVC_UPDATESTRINGTABLE
                 | messages::NET_TICK
                 | messages::SVC_TEMPENTITIES
                 | messages::SVC_SOUNDS

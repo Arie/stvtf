@@ -216,6 +216,13 @@ impl Client {
         out
     }
 
+    /// Frame `tick` went without its table changes: they go before its next entities.
+    pub(super) fn tables_left_out(&mut self, tick: u32) {
+        for t in &mut self.tables_unacked {
+            t.0.get_or_insert(tick);
+        }
+    }
+
     /// Whether its full update is in a reliable transfer not acked yet.
     pub(super) fn key_on_its_way(&self) -> bool {
         self.key_place.is_some_and(|p| p > self.reliable_got)
