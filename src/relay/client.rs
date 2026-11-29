@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::backlog::Backlog;
 use super::transfer::Outgoing;
-use super::tuning::{FULL_UPDATE_GRACE, NOTES_AFTER_ENTERING};
+use super::tuning::{FULL_UPDATE_GRACE, KEY_WAIT, NOTES_AFTER_ENTERING};
 use super::{ClientMsg, client_messages};
 use crate::net::bits::BitBuf;
 use crate::net::messages::{self, Signon};
@@ -72,6 +72,9 @@ pub(super) struct Client {
     pub(super) acked: Option<u32>,
     /// When it was sent a full update it has not acked yet: no delta until it does.
     pub(super) keyed: Option<Instant>,
+    /// Full updates it did not ack, in a row. After one, the next goes reliably: a datagram that
+    /// size is lost whole with any of its parts.
+    pub(super) keys_lost: u32,
     /// It keeps what it has while the backlog is rebuilt (see [`Hub::hold_in_game`]): it gets
     /// none of the new entries.
     ///
@@ -109,6 +112,7 @@ impl Client {
             frames: VecDeque::new(),
             acked: None,
             keyed: None,
+            keys_lost: 0,
             held: false,
         }
     }
@@ -127,6 +131,9 @@ impl Client {
         if phase != Phase::Active {
             self.frames.clear();
             (self.acked, self.keyed) = (None, None);
+        }
+        if phase == Phase::Signon {
+            self.keys_lost = 0;
         }
     }
 
@@ -147,11 +154,26 @@ impl Client {
 
     /// It acks frame `tick`. Only a frame it was sent since its full update counts: it no longer
     /// has one from before a jump.
-    fn ack(&mut self, tick: u32) {
+    pub(super) fn ack(&mut self, tick: u32) {
         if self.frames.contains(&tick) {
             self.frames.retain(|t| *t >= tick);
             (self.acked, self.keyed) = (Some(tick), None);
+            self.keys_lost = 0;
         }
+    }
+
+    /// Whether its full update went unacked for [`KEY_WAIT`], counted from the end of its
+    /// reliable transfer if it went in one.
+    pub(super) fn key_overdue(&mut self, now: Instant) -> bool {
+        if self.keyed.is_some() && (self.outgoing.is_some() || !self.queue.is_empty()) {
+            self.keyed = Some(now);
+        }
+        self.keyed.is_some_and(|at| now.duration_since(at) > KEY_WAIT)
+    }
+
+    /// Whether reliable data waits to be sent or acked.
+    pub(super) fn sending_reliably(&self) -> bool {
+        self.outgoing.is_some() || !self.queue.is_empty()
     }
 
     /// Queues the backlog from the cursor up to the next signon state the client must echo.

@@ -162,3 +162,41 @@ fn a_client_that_has_not_acked_its_full_update_gets_no_sounds_or_effects() {
     assert!(unacked.len() > 5, "{unacked:?}");
     assert_eq!(effects(&unacked), 0, "{unacked:?}");
 }
+
+/// After an unacked full update the next goes reliably; after an ack, as a datagram again.
+#[test]
+fn a_client_that_lost_its_full_update_gets_the_next_reliably() {
+    let mut b = bench_with_one_in();
+    b.client_state().set_phase(Phase::WaitingFull, Instant::now());
+    let c = upward_until(four_frames_kept);
+    let mut reader = upward_until(four_frames_kept);
+    let (relay, c, _) = relay_playing(&mut b, c, 0);
+    relay.hub().start_playing();
+    let mut p = Player::new(&relay);
+    p.cur = Some(c);
+    let entities =
+        |sent: &[Vec<u8>]| sent.iter().flatten().filter(|id| u32::from(**id) == messages::SVC_PACKETENTITIES).count();
+    let _ = p.send_keyframe(0.015);
+    assert_eq!(entities(&sent_unreliably(&b, &mut reader)), 1, "the first as a datagram");
+
+    // It went unacked.
+    let late = Instant::now() + crate::relay::tuning::KEY_WAIT * 2;
+    for c in relay.hub().clients.values_mut() {
+        c.outgoing = None;
+        c.queue.clear();
+    }
+    relay.hub().rekey_unacked(late);
+    assert!(relay.hub().wants_keyframe());
+    let _ = p.send_keyframe(0.015);
+    assert_eq!(entities(&sent_unreliably(&b, &mut reader)), 0, "none as a datagram");
+    let mut hub = relay.hub();
+    let c = hub.clients.values_mut().next().unwrap();
+    assert!(c.outgoing.as_ref().is_some_and(|o| o.data().len() > 2000), "a full update in the transfer");
+    // Not overdue while the transfer is on its way.
+    assert!(!c.key_overdue(late + crate::relay::tuning::KEY_WAIT * 4));
+    // Acked: the next one is a datagram again.
+    let tick = *c.frames.back().unwrap();
+    c.outgoing = None;
+    c.ack(tick);
+    assert_eq!(c.keys_lost, 0);
+}

@@ -11,8 +11,7 @@ use super::client::{Client, Phase};
 use super::out::{Empty, Out};
 use super::server_msg::{is_table_change, set_pause, signon_state, table_changes, vgui_menu};
 use super::tuning::{
-    CLIENT_TIMEOUT, KEEPALIVE, KEY_WAIT, MAX_SINCE_FULL, NOTES_AFTER_RESET, SIGNON_HOLD, SIGNON_TIMEOUT, SPECTATORS,
-    TRACE_EVERY,
+    CLIENT_TIMEOUT, KEEPALIVE, MAX_SINCE_FULL, NOTES_AFTER_RESET, SIGNON_HOLD, SIGNON_TIMEOUT, SPECTATORS, TRACE_EVERY,
 };
 use super::{RelayConfig, masked_addr};
 use crate::decode::Lifecycle;
@@ -86,13 +85,15 @@ impl Played {
             c.sent_frame(self.tick);
             return stream;
         }
-        if c.keyed.is_none_or(|at| now.duration_since(at) > KEY_WAIT) {
+        let overdue = c.key_overdue(now);
+        if overdue || c.keyed.is_none() {
             tracing::debug!(
                 "relay: {} cannot take frame {} from {:?}: a full update",
                 c.name.escape_debug(),
                 self.tick,
                 c.acked
             );
+            c.keys_lost += u32::from(overdue);
             c.set_phase(Phase::WaitingFull, now);
         }
         Some(&self.bare)
@@ -330,6 +331,14 @@ impl Hub {
                 c.queue.extend(again.iter().cloned());
                 c.enter_notes(&self.notes, now);
                 c.keyed_at(tick, now);
+                if c.keys_lost > 0 {
+                    // The last was lost: this one reliably.
+                    tracing::debug!("relay: {addr} gets it reliably");
+                    c.queue.push(key.clone());
+                    c.queue.extend(since.iter().cloned());
+                    self.out.burst(*addr, c, Empty::Send, now);
+                    continue;
+                }
                 self.out.send(*addr, c, Some(key), Empty::Send, now);
                 for f in since {
                     self.out.send(*addr, c, Some(f), Empty::Send, now);
@@ -368,8 +377,9 @@ impl Hub {
     /// and while playback is paused no frame comes to show that.
     pub(super) fn rekey_unacked(&mut self, now: Instant) {
         for c in self.clients.values_mut().filter(|c| c.phase == Phase::Active) {
-            if c.keyed.is_some_and(|at| now.duration_since(at) > KEY_WAIT) {
-                tracing::debug!("relay: {} did not ack its full update: another", c.name.escape_debug());
+            if c.key_overdue(now) {
+                tracing::debug!("relay: {} did not ack its full update: another, reliably", c.name.escape_debug());
+                c.keys_lost += 1;
                 c.set_phase(Phase::WaitingFull, now);
             }
         }
@@ -580,7 +590,8 @@ impl Hub {
         });
         for (addr, c) in &mut self.clients {
             let keepalive = now.duration_since(c.last_sent) > KEEPALIVE;
-            if c.phase == Phase::Active {
+            // Paused playback sends no frames to carry a reliable transfer along.
+            if c.phase == Phase::Active && !c.sending_reliably() {
                 if keepalive {
                     self.out.send(*addr, c, None, Empty::Send, now);
                 }
