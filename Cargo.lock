@@ -782,6 +782,7 @@ dependencies = [
  "ctrlc",
  "flate2",
  "md5",
+ "rustix",
  "serde",
  "serde_json",
  "snap",

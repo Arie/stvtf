@@ -129,6 +129,7 @@ impl Index {
         let weak = Arc::downgrade(&index);
         let path = path.to_owned();
         std::thread::spawn(move || {
+            after_the_rest();
             if let Err(e) = index_demo(&path, &weak, EVERY) {
                 tracing::debug!("relay: indexing {}: {e:#}", path.display());
             }
@@ -166,6 +167,12 @@ impl Drop for Index {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
+}
+
+/// Gives this thread a low priority: the threads that serve clients go first.
+fn after_the_rest() {
+    #[cfg(target_os = "linux")]
+    let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 10);
 }
 
 /// Decodes the demo, a checkpoint every `every` ticks, until it ends or the index is dropped.
