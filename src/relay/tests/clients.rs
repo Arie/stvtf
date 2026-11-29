@@ -115,6 +115,25 @@ fn a_client_in_the_game_hears_from_us_at_least_every_keepalive() {
     assert!(netchan::verify_checksum(&b.reply()));
 }
 
+/// Paused playback sends no frames to carry a reliable transfer along.
+#[test]
+fn a_client_sent_no_frames_gets_its_reliable_data_between_keepalives() {
+    let mut b = Bench::new("", 1);
+    b.connect();
+    let now = Instant::now();
+    let c = b.client_state();
+    c.set_phase(Phase::Active, now);
+    (c.last_sent, c.last_data) = (now, now);
+    c.queue.push(messages::tick(0));
+    let seq = c.out_seq;
+    b.hub.service(now + KEEPALIVE / 2);
+    assert_eq!(b.client_state().out_seq, seq, "frames may still come");
+    b.client_state().last_sent = now + crate::relay::tuning::NO_DATA * 2;
+    b.hub.service(now + crate::relay::tuning::NO_DATA * 2);
+    assert_eq!(b.client_state().out_seq, seq + 1);
+    assert_eq!(b.client_state().queue.len(), 0);
+}
+
 /// A client acks -1 until the full update reaches it, so only an ack -1 well after that
 /// is a request for another.
 #[test]

@@ -58,6 +58,8 @@ pub(super) struct Client {
     pub(super) outgoing: Option<Outgoing>,
     pub(super) last_heard: Instant,
     pub(super) last_sent: Instant,
+    /// When it was last sent server data.
+    pub(super) last_data: Instant,
     /// The client said goodbye.
     pub(super) gone: Option<String>,
     /// It went on past CONNECTED in the current signon: a new signon must make it reconnect.
@@ -110,6 +112,7 @@ impl Client {
             outgoing: None,
             last_heard: now,
             last_sent: now,
+            last_data: now,
             gone: None,
             past_connected: false,
             reconnecting: false,
@@ -196,6 +199,11 @@ impl Client {
     pub(super) fn reliable_place(&self) -> u64 {
         let sending = self.outgoing.as_ref().map_or(0, Outgoing::msgs);
         self.reliable_got + (sending + self.queue.len()) as u64
+    }
+
+    /// Whether reliable data waits to be sent or acked.
+    pub(super) fn sending_reliably(&self) -> bool {
+        self.outgoing.is_some() || !self.queue.is_empty()
     }
 
     /// Queues the backlog from the cursor up to the next signon state the client must echo.

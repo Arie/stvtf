@@ -46,6 +46,7 @@ impl Out {
         }
         if tail.is_some() {
             c.sent_with_tail += 1;
+            c.last_data = now;
         } else {
             c.sent_bare += 1;
         }

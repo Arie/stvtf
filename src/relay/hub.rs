@@ -11,7 +11,8 @@ use super::client::{Client, Phase};
 use super::out::{Empty, Out};
 use super::server_msg::{is_table_change, set_pause, signon_state, table_changes, vgui_menu};
 use super::tuning::{
-    CLIENT_TIMEOUT, KEEPALIVE, MAX_SINCE_FULL, NOTES_AFTER_RESET, SIGNON_HOLD, SIGNON_TIMEOUT, SPECTATORS, TRACE_EVERY,
+    CLIENT_TIMEOUT, KEEPALIVE, MAX_SINCE_FULL, NO_DATA, NOTES_AFTER_RESET, SIGNON_HOLD, SIGNON_TIMEOUT, SPECTATORS,
+    TRACE_EVERY,
 };
 use super::{RelayConfig, masked_addr};
 use crate::decode::Lifecycle;
@@ -598,8 +599,9 @@ impl Hub {
         });
         for (addr, c) in &mut self.clients {
             let keepalive = now.duration_since(c.last_sent) > KEEPALIVE;
-            // A full update in a reliable transfer does not wait for frames to carry it.
-            if c.phase == Phase::Active && !c.key_on_its_way() {
+            // Reliable data goes alone while a full update is in it, or no frames come.
+            let quiet = c.sending_reliably() && now.duration_since(c.last_data) > NO_DATA;
+            if c.phase == Phase::Active && !c.key_on_its_way() && !quiet {
                 if keepalive {
                     self.out.send(*addr, c, None, Empty::Send, now);
                 }

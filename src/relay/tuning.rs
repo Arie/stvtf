@@ -27,6 +27,9 @@ pub(super) const KEEPALIVE: Duration = Duration::from_millis(100);
 
 pub(super) const READ_POLL: Duration = Duration::from_millis(5);
 
+/// A client sent no server data for this long gets its reliable transfer in packets of its own.
+pub(super) const NO_DATA: Duration = Duration::from_millis(200);
+
 /// A client acks -1 until the full update it asked for arrives; only after this long is it
 /// asking for another.
 pub(super) const FULL_UPDATE_GRACE: Duration = Duration::from_secs(1);
