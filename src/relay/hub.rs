@@ -332,6 +332,8 @@ impl Hub {
                 c.queue.extend(again.iter().cloned());
                 c.enter_notes(&self.notes, now);
                 c.keyed_at(tick, now);
+                // It has every table change reliably (see `takes_full_update`).
+                c.tables_unacked.clear();
                 c.key_place = None;
                 if c.keys_lost > 0 {
                     // The last was lost: this one reliably.

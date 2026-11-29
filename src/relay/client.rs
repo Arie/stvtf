@@ -155,8 +155,6 @@ impl Client {
     pub(super) fn keyed_at(&mut self, tick: u32, now: Instant) {
         self.frames.clear();
         self.frames.push_back(tick);
-        // It got every table change reliably before this full update (see `takes_full_update`).
-        self.tables_unacked.clear();
         (self.acked, self.keyed) = (None, Some(now));
     }
 
