@@ -65,7 +65,12 @@ pub(super) fn four_frames_kept(c: &Cursor) -> bool {
 /// The message types of each stream the bench's client is sent without a transfer, as read by
 /// `reader`.
 fn sent_unreliably(b: &Bench, reader: &mut Cursor) -> Vec<Vec<u8>> {
-    b.client.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    sent_within(b, reader, Duration::from_millis(200))
+}
+
+/// The same, waiting no longer than `wait` for the next datagram.
+fn sent_within(b: &Bench, reader: &mut Cursor, wait: Duration) -> Vec<Vec<u8>> {
+    b.client.set_read_timeout(Some(wait)).unwrap();
     let mut rx = Receiver::new(Some(b.challenge));
     let mut buf = vec![0u8; crate::net::MAX_DATAGRAM];
     let mut sent = Vec::new();
@@ -274,4 +279,5 @@ mod demos;
 mod frames;
 mod handover;
 mod lossy;
+mod model;
 mod updates;
