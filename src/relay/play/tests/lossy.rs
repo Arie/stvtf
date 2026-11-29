@@ -56,8 +56,7 @@ impl LossyClient {
                 c.frames.retain(|t| t >= last);
                 (c.acked, c.keyed) = (Some(*last), None);
             }
-            c.outgoing = None;
-            c.queue.clear();
+            c.got_all_reliably();
         }
     }
 }
@@ -182,8 +181,7 @@ fn a_client_that_lost_its_full_update_gets_the_next_reliably() {
     // It went unacked.
     let late = Instant::now() + crate::relay::tuning::KEY_WAIT * 2;
     for c in relay.hub().clients.values_mut() {
-        c.outgoing = None;
-        c.queue.clear();
+        c.got_all_reliably();
     }
     relay.hub().rekey_unacked(late);
     assert!(relay.hub().wants_keyframe());
@@ -196,7 +194,7 @@ fn a_client_that_lost_its_full_update_gets_the_next_reliably() {
     assert!(!c.key_overdue(late + crate::relay::tuning::KEY_WAIT * 4));
     // Acked: the next one is a datagram again.
     let tick = *c.frames.back().unwrap();
-    c.outgoing = None;
+    c.got_all_reliably();
     c.ack(tick);
     assert_eq!(c.keys_lost, 0);
 }
@@ -227,8 +225,7 @@ fn a_full_update_acked_late_is_still_built_on() {
         let mut hub = relay.hub();
         let c = hub.clients.values_mut().next().unwrap();
         assert_eq!((c.phase, c.acked), (Phase::Active, None), "it still waits for the transfer");
-        c.outgoing = None;
-        c.queue.clear();
+        c.got_all_reliably();
         c.ack(key);
     }
     while p.cur.as_mut().unwrap().next_tick() == Some(NOT_A_FRAME) {

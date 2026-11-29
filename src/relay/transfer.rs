@@ -16,6 +16,8 @@ const MAX_TRANSFER: usize = 60_000;
 /// subchannels at once (as the engine sends one).
 pub(super) struct Outgoing {
     data: Vec<u8>,
+    /// How many messages it carries.
+    msgs: usize,
     /// Set when `data` is compressed: the size it inflates to.
     uncompressed: Option<u32>,
     frags: usize,
@@ -64,7 +66,11 @@ impl Outgoing {
         }
         let frags = data.len().div_ceil(FRAGMENT_SIZE);
         tracing::debug!("relay: transfer of {} bytes ({:?} uncompressed), {frags} fragments", data.len(), uncompressed);
-        Outgoing { data, uncompressed, frags, next: 0, inflight: Default::default(), lost: Vec::new() }
+        Outgoing { data, msgs: taken, uncompressed, frags, next: 0, inflight: Default::default(), lost: Vec::new() }
+    }
+
+    pub(super) fn msgs(&self) -> usize {
+        self.msgs
     }
 
     pub(super) fn done(&self) -> bool {

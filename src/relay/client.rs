@@ -75,6 +75,10 @@ pub(super) struct Client {
     /// Full updates it did not ack, in a row. After one, the next goes reliably: a datagram that
     /// size is lost whole with any of its parts.
     pub(super) keys_lost: u32,
+    /// How many reliable messages it has.
+    reliable_got: u64,
+    /// The place of its full update among the reliable messages, if it went reliably.
+    pub(super) key_place: Option<u64>,
     /// It keeps what it has while the backlog is rebuilt (see [`Hub::hold_in_game`]): it gets
     /// none of the new entries.
     ///
@@ -113,6 +117,8 @@ impl Client {
             acked: None,
             keyed: None,
             keys_lost: 0,
+            reliable_got: 0,
+            key_place: None,
             held: false,
         }
     }
@@ -130,7 +136,7 @@ impl Client {
         self.since = now;
         if phase != Phase::Active {
             self.frames.clear();
-            (self.acked, self.keyed) = (None, None);
+            (self.acked, self.keyed, self.key_place) = (None, None, None);
         }
         if phase == Phase::Signon {
             self.keys_lost = 0;
@@ -159,6 +165,11 @@ impl Client {
     /// It acks frame `tick`. Only a frame it was sent since its full update counts: it no longer
     /// has one from before a jump.
     pub(super) fn ack(&mut self, tick: u32) {
+        // A full update still in a reliable transfer is not acked by this, even of the same
+        // frame: when it arrives the client drops the frames since.
+        if self.keyed.is_some() && self.key_on_its_way() {
+            return;
+        }
         if self.frames.contains(&tick) {
             self.frames.retain(|t| *t >= tick);
             (self.acked, self.keyed) = (Some(tick), None);
@@ -169,15 +180,22 @@ impl Client {
     /// Whether its full update went unacked for [`KEY_WAIT`], counted from the end of its
     /// reliable transfer if it went in one.
     pub(super) fn key_overdue(&mut self, now: Instant) -> bool {
-        if self.keyed.is_some() && (self.outgoing.is_some() || !self.queue.is_empty()) {
+        if self.keyed.is_some() && self.key_on_its_way() {
             self.keyed = Some(now);
         }
         self.keyed.is_some_and(|at| now.duration_since(at) > KEY_WAIT)
     }
 
-    /// Whether reliable data waits to be sent or acked.
-    pub(super) fn sending_reliably(&self) -> bool {
-        self.outgoing.is_some() || !self.queue.is_empty()
+    /// Whether its full update is in a reliable transfer not acked yet.
+    pub(super) fn key_on_its_way(&self) -> bool {
+        self.key_place.is_some_and(|p| p > self.reliable_got)
+    }
+
+    /// The place of the last message queued among the reliable messages: the client has it once
+    /// it acked that many.
+    pub(super) fn reliable_place(&self) -> u64 {
+        let sending = self.outgoing.as_ref().map_or(0, Outgoing::msgs);
+        self.reliable_got + (sending + self.queue.len()) as u64
     }
 
     /// Queues the backlog from the cursor up to the next signon state the client must echo.
@@ -273,11 +291,20 @@ impl Client {
         ready
     }
 
+    /// It got all that was to be sent reliably.
+    #[cfg(test)]
+    pub(super) fn got_all_reliably(&mut self) {
+        self.reliable_got = self.reliable_place();
+        self.outgoing = None;
+        self.queue.clear();
+    }
+
     /// Reads the client's acks of our transfer blocks from a packet header.
     pub(super) fn acked(&mut self, h: &Header) {
         let Some(o) = &mut self.outgoing else { return };
         o.acked(h, &mut self.out_reliable_state);
         if o.done() {
+            self.reliable_got += o.msgs() as u64;
             self.outgoing = None;
         }
     }

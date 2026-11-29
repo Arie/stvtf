@@ -331,10 +331,12 @@ impl Hub {
                 c.queue.extend(again.iter().cloned());
                 c.enter_notes(&self.notes, now);
                 c.keyed_at(tick, now);
+                c.key_place = None;
                 if c.keys_lost > 0 {
                     // The last was lost: this one reliably.
                     tracing::debug!("relay: {addr} gets it reliably");
                     c.queue.push(key.clone());
+                    c.key_place = Some(c.reliable_place());
                     c.queue.extend(since.iter().cloned());
                     self.out.burst(*addr, c, Empty::Send, now);
                     continue;
@@ -596,8 +598,8 @@ impl Hub {
         });
         for (addr, c) in &mut self.clients {
             let keepalive = now.duration_since(c.last_sent) > KEEPALIVE;
-            // Paused playback sends no frames to carry a reliable transfer along.
-            if c.phase == Phase::Active && !c.sending_reliably() {
+            // A full update in a reliable transfer does not wait for frames to carry it.
+            if c.phase == Phase::Active && !c.key_on_its_way() {
                 if keepalive {
                     self.out.send(*addr, c, None, Empty::Send, now);
                 }

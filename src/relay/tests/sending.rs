@@ -200,3 +200,74 @@ fn a_frame_acked_128_frames_ago_is_no_longer_built_on() {
     c.sent_frame(138);
     assert_eq!(c.acked, None);
 }
+
+/// Only a full update in a reliable transfer holds its ack back. Other reliable data (a table
+/// change, a camera cue) comes all the time, and would hold it back for good.
+#[test]
+fn an_ack_counts_while_other_reliable_data_is_on_its_way() {
+    let mut c = Client::new("a".into(), 1, 1, Instant::now());
+    c.keyed_at(10, Instant::now());
+    c.queue.push(messages::tick(0));
+    c.ack(10);
+    assert_eq!(c.acked, Some(10));
+    c.keyed_at(20, Instant::now());
+    c.key_place = Some(c.reliable_place());
+    c.ack(20);
+    assert_eq!(c.acked, None);
+}
+
+/// A client that leaves the game no longer waits for the full update it was being sent, and a
+/// new signon forgets the ones it lost.
+#[test]
+fn a_client_out_of_the_game_waits_for_no_full_update() {
+    let mut c = Client::new("a".into(), 1, 1, Instant::now());
+    c.queue.push(messages::tick(0));
+    (c.key_place, c.keys_lost) = (Some(c.reliable_place()), 1);
+    c.set_phase(Phase::WaitingFull, Instant::now());
+    assert!(!c.key_on_its_way());
+    assert_eq!(c.keys_lost, 1, "the next still goes reliably");
+    c.set_phase(Phase::Signon, Instant::now());
+    assert_eq!(c.keys_lost, 0);
+}
+
+/// The client takes and acks the transfer at the front of the queue.
+fn gets_a_transfer(c: &mut Client, seq: &mut i32) {
+    let mut state = c.out_reliable_state();
+    loop {
+        let block = c.next_region(*seq).unwrap();
+        state ^= 1 << BitReader::new(block.bytes()).read_bits(SUBCHANNEL_BITS).unwrap();
+        let h = Header {
+            sequence: *seq,
+            ack: *seq,
+            flags: 0,
+            reliable_state: state,
+            choked: None,
+            challenge: None,
+            body_offset: 0,
+        };
+        c.acked(&h);
+        *seq += 1;
+        if c.outgoing.is_none() {
+            return;
+        }
+    }
+}
+
+/// A full update too big to share a transfer with what is queued before it goes in the next
+/// one: it is on its way until that one is acked.
+#[test]
+fn a_full_update_in_a_later_transfer_holds_its_ack_back() {
+    let mut c = Client::new("a".into(), 1, 1, Instant::now());
+    c.queue.push(messages::tick(0));
+    c.queue.push(BitBuf::from_bytes(vec![0; 60_000]));
+    c.key_place = Some(c.reliable_place());
+    c.keyed_at(10, Instant::now());
+    let mut seq = 1;
+    gets_a_transfer(&mut c, &mut seq);
+    assert_eq!(c.queue.len(), 1, "the full update is still queued");
+    c.ack(10);
+    assert_eq!(c.acked, None);
+    gets_a_transfer(&mut c, &mut seq);
+    c.ack(10);
+    assert_eq!(c.acked, Some(10));
+}
