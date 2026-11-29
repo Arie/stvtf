@@ -401,6 +401,10 @@ fn a_game_client_on_a_bad_line_follows_a_live_recording() {
 #[ignore = "a long fuzz run"]
 fn a_game_client_follows_many_more_seeds() {
     let (seeds, turns) = long_run();
+    // `STVTF_FUZZ_FILE` is a demo of your own, in place of the fixtures: a recording the rig kept.
+    if let Ok(file) = std::env::var("STVTF_FUZZ_FILE") {
+        return fuzz_seeds(std::path::Path::new(&file), seeds, turns);
+    }
     let opt = crate::Options { snapshot_hz: 0.0, ..crate::Options::default() };
     fuzz_seeds(&crate::testing::fixture("pl_upward.dem"), seeds.clone(), turns);
     for cap in ["bots_cp_badlands.cap", "bots_map_change.cap", "bots_engineers.cap"] {
