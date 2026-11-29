@@ -145,12 +145,11 @@ impl GameClient {
                 self.took.pop_front();
             }
         }
-        match entities {
-            Some(Entities::Delta(_)) if self.asking => return Ok(()),
-            Some(Entities::Delta(base)) if !self.frames.contains(&base) => {
-                return Err(format!("a delta to {tick:?} from {base}, the client has {:?}", self.frames));
-            }
-            _ => {}
+        if let Some(Entities::Delta(base)) = entities
+            && !self.asking
+            && !self.frames.contains(&base)
+        {
+            return Err(format!("a delta to {tick:?} from {base}, the client has {:?}", self.frames));
         }
         // Its baseline table as a game keeps it: a change that names an entry past the end adds
         // it at the end, and one for an entry it has leaves the name as it is.
@@ -165,6 +164,10 @@ impl GameClient {
             if usize::from(i) == self.baselines.len() {
                 self.baselines.push(text.ok_or_else(|| format!("baseline {i} is new and has no name"))?);
             }
+        }
+        // Waiting for a full update, it passes over a delta's entities, not its table changes.
+        if self.asking && matches!(entities, Some(Entities::Delta(_))) {
+            return Ok(());
         }
         if let Some(class) = classes.iter().find(|c| !self.baselines.contains(&c.to_string())) {
             return Err(format!("an entity of class {class} at {tick:?}, the client has no baseline for it"));
