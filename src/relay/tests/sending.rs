@@ -185,3 +185,18 @@ fn a_demos_table_change_the_same_as_an_earlier_one_reaches_the_clients_again() {
     }
     assert_eq!(hub.clients[&active].queue[3..], [bits.clone(), taken, bits]);
 }
+
+/// A game client keeps its last 128 frames. One whose acks stopped coming is not sent a delta
+/// from the frame it acked once it was sent that many since: it may no longer have it.
+#[test]
+fn a_frame_acked_128_frames_ago_is_no_longer_built_on() {
+    let mut c = Client::new("a".into(), 1, 1, Instant::now());
+    c.keyed_at(10, Instant::now());
+    c.ack(10);
+    for tick in 11..138 {
+        c.sent_frame(tick);
+    }
+    assert_eq!(c.acked, Some(10));
+    c.sent_frame(138);
+    assert_eq!(c.acked, None);
+}

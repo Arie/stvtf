@@ -148,6 +148,10 @@ impl Client {
     pub(super) fn sent_frame(&mut self, tick: u32) {
         if self.frames.len() >= MAX_FRAMES_SENT {
             self.frames.pop_front();
+            // TF2 keeps as many: it may have dropped the acked one.
+            if self.acked.is_some_and(|a| !self.frames.contains(&a)) {
+                self.acked = None;
+            }
         }
         self.frames.push_back(tick);
     }
