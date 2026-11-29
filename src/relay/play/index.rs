@@ -97,7 +97,7 @@ pub(super) struct Index {
     pub(super) path: PathBuf,
     marks: Mutex<Vec<Arc<Checkpoint>>>,
     stop: AtomicBool,
-    /// It got to the end of what is written.
+    /// It got to the end of what is written, or cannot be read.
     caught_up: AtomicBool,
 }
 
@@ -132,6 +132,10 @@ impl Index {
             after_the_rest();
             if let Err(e) = index_demo(&path, &weak, EVERY) {
                 tracing::debug!("relay: indexing {}: {e:#}", path.display());
+            }
+            // Nothing more comes, whether it ended or could not be read.
+            if let Some(index) = weak.upgrade() {
+                index.caught_up.store(true, Ordering::Relaxed);
             }
         });
         index
