@@ -232,6 +232,10 @@ fn a_client_handed_over_is_heard_and_sent_on_from_where_its_connection_was() {
     assert_eq!((c.out_seq, c.rx.in_seq, c.in_reliable_state, c.phase), (40, 12, 0b101, Phase::WaitingFull));
     assert_eq!(c.challenge, b.challenge);
     assert_eq!(next.out.split_group, 7, "a client drops a split packet with the id of its last");
+    // One from a relay that hands over no split packet id reads too.
+    let mut old: serde_json::Value = serde_json::to_value(&h).unwrap();
+    old.as_object_mut().unwrap().remove("split_group").unwrap();
+    assert_eq!(serde_json::from_value::<crate::relay::Handover>(old).unwrap().clients(), 1);
     b.hub = next;
     b.client_sends(13, &messages::tick(5));
     assert_eq!(b.client_state().rx.in_seq, 13);
