@@ -66,6 +66,9 @@ struct GameClient {
     held: Option<Vec<u8>>,
     /// The last entities it took, and how they came.
     took: VecDeque<String>,
+    /// The names in its `instancebaseline` table, in the order it has them. A game puts a new
+    /// entry at the end of its table whatever index the change names, and never renames one.
+    baselines: Vec<String>,
 }
 
 impl GameClient {
@@ -73,6 +76,7 @@ impl GameClient {
         // Long enough for the loopback to deliver what was just sent: the same run each time.
         b.client.set_read_timeout(Some(Duration::from_micros(300))).unwrap();
         GameClient {
+            baselines: Vec::new(),
             rx: Receiver::new(Some(b.challenge)),
             addr: b.addr,
             challenge: b.challenge,
@@ -148,6 +152,23 @@ impl GameClient {
             }
             _ => {}
         }
+        // Its baseline table as a game keeps it: a change that names an entry past the end adds
+        // it at the end, and one for an entry it has leaves the name as it is.
+        let (entries, classes) = self.own.dec.baselines_asked_for_tests(bits.bytes());
+        for (i, text) in entries {
+            if usize::from(i) > self.baselines.len() {
+                return Err(format!(
+                    "a table change names baseline {i} ({text:?}), the client has {}: it lacks a change before this one",
+                    self.baselines.len()
+                ));
+            }
+            if usize::from(i) == self.baselines.len() {
+                self.baselines.push(text.ok_or_else(|| format!("baseline {i} is new and has no name"))?);
+            }
+        }
+        if let Some(class) = classes.iter().find(|c| !self.baselines.contains(&c.to_string())) {
+            return Err(format!("an entity of class {class} at {tick:?}, the client has no baseline for it"));
+        }
         let errors = self.own.dec.parse_errors();
         let life = self.own.dec.feed(bits.bytes(), bits.nbits());
         if life.lost_frame || self.own.dec.parse_errors() > errors || self.own.dec.panicked() {
@@ -214,12 +235,15 @@ fn fuzz(path: &std::path::Path, span: (u32, u32), seed: u64, turns: usize) -> Re
             None => panic!("the demo ended"),
         }
     }
+    // The client signed on just now: it has the tables as they are here.
+    let baselines = c.dec.table_names_for_tests("instancebaseline").unwrap_or_default();
     let (lo, hi) = (span.0 + 20, span.1.saturating_sub(200).max(span.0 + 40));
     let (relay, c, mut want) = relay_playing(&mut b, c, lo);
     relay.hub().start_playing();
     let mut p = Player::new(&relay);
     p.cur = Some(c);
     let mut client = GameClient::new(&b, path);
+    client.baselines = baselines.into_values().map(Option::unwrap_or_default).collect();
     let mut line = Line { down: 0.0, up: 0.0, reorder: 0.0 };
     let mut log: VecDeque<String> = VecDeque::new();
     let note = |log: &mut VecDeque<String>, turn: usize, what: String| {

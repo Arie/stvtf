@@ -281,6 +281,11 @@ impl Tables {
     }
 
     #[cfg(test)]
+    pub(crate) fn id_for_tests(&self, name: &str) -> Option<u8> {
+        self.by_id.iter().position(|t| t.name == name).and_then(|i| u8::try_from(i).ok())
+    }
+
+    #[cfg(test)]
     pub(crate) fn names_for_tests(&self, name: &str) -> Option<BTreeMap<u16, Option<String>>> {
         let t = self.by_id.iter().find(|t| t.name == name)?;
         Some(t.values.as_ref()?.iter().map(|(i, v)| (*i, v.text.clone())).collect())
