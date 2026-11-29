@@ -498,7 +498,12 @@ impl Hub {
                     Some(f) => f.for_client(c, tail.as_ref(), now),
                     None => tail.as_ref(),
                 };
-                self.out.send(*addr, c, tail, Empty::Send, now);
+                // With entities: the table changes it has not acked go before them again.
+                let again = match (&frame, tail) {
+                    (Some(f), Some(t)) if c.frames.back() == Some(&f.tick) => c.with_tables_unacked(f.tick, t),
+                    _ => None,
+                };
+                self.out.send(*addr, c, again.as_ref().or(tail), Empty::Send, now);
             } else {
                 self.out.burst(*addr, c, Empty::Skip, now);
             }

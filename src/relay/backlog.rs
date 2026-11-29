@@ -107,6 +107,7 @@ impl Backlog {
                     c.cursor += 1;
                     if queue {
                         c.queue.push(msg.clone());
+                        c.tables_unacked.push((None, msg.clone()));
                     }
                 }
                 Delivery::Reliably if c.phase != Phase::Signon && at_end => {

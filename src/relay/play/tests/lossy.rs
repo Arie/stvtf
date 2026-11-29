@@ -237,3 +237,58 @@ fn a_full_update_acked_late_is_still_built_on() {
     assert_eq!(entities, 1, "the next frame's entities, from the full update: {sent:?}");
     assert_eq!(relay.hub().clients.values().next().unwrap().phase, Phase::Active);
 }
+
+/// A table change goes with each frame until one is acked (`GetClassBaseline failed`).
+#[test]
+fn a_table_change_goes_with_every_frame_until_one_is_acked() {
+    let mut b = bench_with_one_in();
+    b.client_state().set_phase(Phase::WaitingFull, Instant::now());
+    let c = upward_until(four_frames_kept);
+    let mut reader = upward_until(four_frames_kept);
+    let (relay, c, want) = relay_playing(&mut b, c, 0);
+    relay.hub().start_playing();
+    let mut p = Player::new(&relay);
+    p.cur = Some(c);
+    let _ = p.send_keyframe(0.015);
+    let ack = |relay: &Relay| {
+        for c in relay.hub().clients.values_mut() {
+            c.got_all_reliably();
+            let last = *c.frames.back().unwrap();
+            c.ack(last);
+        }
+    };
+    let mut frame = |p: &mut Player<'_>| {
+        while p.cur.as_mut().unwrap().next_tick() == Some(NOT_A_FRAME) {
+            p.cur.as_mut().unwrap().skip_next();
+        }
+        p.play_frame(&want);
+        sent_within(&b, &mut reader, Duration::from_millis(2)).concat()
+    };
+    let table = |ids: &[u8]| ids.iter().filter(|id| u32::from(**id) == messages::SVC_UPDATESTRINGTABLE).count();
+    // Play on, acking each frame, to one with a table change.
+    ack(&relay);
+    let mut with = Vec::new();
+    for _ in 0..3000 {
+        with = frame(&mut p);
+        if table(&with) > 0 {
+            break;
+        }
+        ack(&relay);
+    }
+    let changes = table(&with);
+    assert!(changes > 0, "the demo has a table change");
+    // Lost: the next frames bring it again, and no more once one of those is acked.
+    let next = frame(&mut p);
+    assert!(table(&next) >= changes, "{next:?} after {with:?}");
+    let again = frame(&mut p);
+    assert!(table(&again) >= changes, "{again:?}");
+    ack(&relay);
+    let mut quiet = false;
+    for _ in 0..20 {
+        let ids = frame(&mut p);
+        ack(&relay);
+        quiet |= table(&ids) == 0;
+    }
+    assert!(quiet, "acked: frames without it");
+    assert_eq!(relay.hub().clients.values().next().unwrap().tables_unacked.len(), 0);
+}

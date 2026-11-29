@@ -81,6 +81,9 @@ pub(super) struct Client {
     reliable_got: u64,
     /// The place of its full update among the reliable messages, if it went reliably.
     pub(super) key_place: Option<u64>,
+    /// Table changes that go before its entities until it acks a frame that had them (else
+    /// `GetClassBaseline failed`).
+    pub(super) tables_unacked: Vec<(Option<u32>, BitBuf)>,
     /// It keeps what it has while the backlog is rebuilt (see [`Hub::hold_in_game`]): it gets
     /// none of the new entries.
     ///
@@ -120,6 +123,7 @@ impl Client {
             acked: None,
             keyed: None,
             keys_lost: 0,
+            tables_unacked: Vec::new(),
             reliable_got: 0,
             key_place: None,
             held: false,
@@ -139,6 +143,7 @@ impl Client {
         self.since = now;
         if phase != Phase::Active {
             self.frames.clear();
+            self.tables_unacked.clear();
             (self.acked, self.keyed, self.key_place) = (None, None, None);
         }
         if phase == Phase::Signon {
@@ -150,6 +155,8 @@ impl Client {
     pub(super) fn keyed_at(&mut self, tick: u32, now: Instant) {
         self.frames.clear();
         self.frames.push_back(tick);
+        // It got every table change reliably before this full update (see `takes_full_update`).
+        self.tables_unacked.clear();
         (self.acked, self.keyed) = (None, Some(now));
     }
 
@@ -177,6 +184,7 @@ impl Client {
             self.frames.retain(|t| *t >= tick);
             (self.acked, self.keyed) = (Some(tick), None);
             self.keys_lost = 0;
+            self.tables_unacked.retain(|(first, _)| first.is_none_or(|f| f > tick));
         }
     }
 
@@ -187,6 +195,25 @@ impl Client {
             self.keyed = Some(now);
         }
         self.keyed.is_some_and(|at| now.duration_since(at) > KEY_WAIT)
+    }
+
+    /// The frame of `tick` as this client gets it: `stream` after the table changes it has not
+    /// acked yet. None when there are none to add.
+    pub(super) fn with_tables_unacked(&mut self, tick: u32, stream: &BitBuf) -> Option<BitBuf> {
+        let again: Vec<&BitBuf> =
+            self.tables_unacked.iter().filter(|(first, _)| first.is_some()).map(|t| &t.1).collect();
+        let out = (!again.is_empty()).then(|| {
+            let mut w = crate::net::bits::BitWriter::new();
+            for t in again {
+                w.write_buf(t);
+            }
+            w.write_buf(stream);
+            w.finish()
+        });
+        for t in &mut self.tables_unacked {
+            t.0.get_or_insert(tick);
+        }
+        out
     }
 
     /// Whether its full update is in a reliable transfer not acked yet.
