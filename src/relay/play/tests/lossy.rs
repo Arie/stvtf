@@ -116,3 +116,49 @@ fn loses_datagrams(camera: Option<&super::super::Camera>) {
         }
     }
 }
+
+/// How many temp entities, sounds, entity messages and decals `sent` has.
+fn effects(sent: &[Vec<u8>]) -> usize {
+    use crate::net::messages::{SVC_BSPDECAL, SVC_ENTITYMESSAGE, SVC_SOUNDS, SVC_TEMPENTITIES};
+    let is = |id: &&u8| matches!(u32::from(**id), SVC_TEMPENTITIES | SVC_SOUNDS | SVC_ENTITYMESSAGE | SVC_BSPDECAL);
+    sent.iter().map(|ids| ids.iter().filter(is).count()).sum()
+}
+
+/// Plays 60 frames to a client just sent a full update, which it acks or not, and returns the
+/// messages of the frames after that update.
+fn frames_after_a_full_update(acks: bool) -> Vec<Vec<u8>> {
+    let mut b = bench_with_one_in();
+    b.client_state().set_phase(Phase::WaitingFull, Instant::now());
+    let c = upward_until(four_frames_kept);
+    let mut reader = upward_until(four_frames_kept);
+    let (relay, c, want) = relay_playing(&mut b, c, 0);
+    relay.hub().start_playing();
+    let mut p = Player::new(&relay);
+    p.cur = Some(c);
+    let _ = p.send_keyframe(0.015);
+    sent_unreliably(&b, &mut reader);
+    for _ in 0..60 {
+        if acks {
+            for c in relay.hub().clients.values_mut() {
+                let last = *c.frames.back().unwrap();
+                c.frames.retain(|t| *t >= last);
+                (c.acked, c.keyed) = (Some(last), None);
+            }
+        }
+        while p.cur.as_mut().unwrap().next_tick() == Some(NOT_A_FRAME) {
+            p.cur.as_mut().unwrap().skip_next();
+        }
+        p.play_frame(&want);
+    }
+    sent_unreliably(&b, &mut reader)
+}
+
+/// No sounds or effects before a client acks its full update: it has other entities, or none.
+#[test]
+fn a_client_that_has_not_acked_its_full_update_gets_no_sounds_or_effects() {
+    let acked = frames_after_a_full_update(true);
+    assert!(effects(&acked) > 0, "the demo's frames have sounds and effects: {acked:?}");
+    let unacked = frames_after_a_full_update(false);
+    assert!(unacked.len() > 5, "{unacked:?}");
+    assert_eq!(effects(&unacked), 0, "{unacked:?}");
+}
