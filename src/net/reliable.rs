@@ -52,6 +52,21 @@ impl Transfer {
     fn complete(&self) -> bool {
         self.active() && self.frags.len() == self.total_frags
     }
+
+    /// The transfer's fragments joined, inflated if it came compressed. Leaves no transfer begun.
+    fn take(&mut self) -> Result<Vec<u8>> {
+        let done = std::mem::take(self);
+        let mut out = Vec::with_capacity(done.nbytes);
+        for frag in done.frags.values() {
+            out.extend_from_slice(frag);
+        }
+        let Some(size) = done.uncompressed else { return Ok(out) };
+        let inflated = compress::inflate_transfer(&out)?;
+        if inflated.len() != size {
+            bail!("cannot inflate a transfer to {size} bytes: got {}", inflated.len());
+        }
+        Ok(inflated)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -147,22 +162,7 @@ fn read_block(br: &mut BitReader<'_>, st: &mut Transfer) -> Result<Option<Vec<u8
     if !st.complete() {
         return Ok(None);
     }
-    let mut out = Vec::with_capacity(st.nbytes);
-    for frag in st.frags.values() {
-        out.extend_from_slice(frag);
-    }
-    let uncompressed = st.uncompressed;
-    *st = Transfer::default();
-    match uncompressed {
-        Some(size) => {
-            let inflated = compress::inflate_transfer(&out)?;
-            if inflated.len() != size {
-                bail!("cannot inflate a transfer to {size} bytes: got {}", inflated.len());
-            }
-            Ok(Some(inflated))
-        }
-        None => Ok(Some(out)),
-    }
+    st.take().map(Some)
 }
 
 #[cfg(test)]
