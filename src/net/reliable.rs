@@ -10,6 +10,8 @@
 //!               ubit(26) nbytes
 //!     `num_fragments` * 256 bytes (the last fragment trimmed)
 
+use std::collections::BTreeMap;
+
 use super::bits::BitReader;
 use super::compress;
 use crate::Result;
@@ -35,10 +37,9 @@ const STREAM_MESSAGES: usize = 0;
 struct Transfer {
     nbytes: usize,
     total_frags: usize,
-    have: Vec<bool>,
-    /// Number of `true` entries in `have`.
-    received: usize,
-    buf: Vec<u8>,
+    /// The fragments that came, by number: memory is taken for what was sent, not for the
+    /// size declared.
+    frags: BTreeMap<usize, Vec<u8>>,
     /// Declared size after decompression, for compressed transfers.
     uncompressed: Option<usize>,
 }
@@ -49,7 +50,7 @@ impl Transfer {
     }
 
     fn complete(&self) -> bool {
-        self.active() && self.received == self.total_frags
+        self.active() && self.frags.len() == self.total_frags
     }
 }
 
@@ -124,7 +125,6 @@ fn read_block(br: &mut BitReader<'_>, st: &mut Transfer) -> Result<Option<Vec<u8
             bail!("cannot take a transfer of {nbytes} bytes: over the cap");
         }
         st.total_frags = nbytes.div_ceil(FRAGMENT_SIZE);
-        st.have = vec![false; st.total_frags];
     }
     if !st.active() {
         bail!("cannot continue a transfer never begun");
@@ -141,22 +141,16 @@ fn read_block(br: &mut BitReader<'_>, st: &mut Transfer) -> Result<Option<Vec<u8
         }
     }
     let chunk = br.read_bytes(length)?;
-    let offset = start_frag * FRAGMENT_SIZE;
-    if st.buf.len() < offset + chunk.len() {
-        st.buf.resize(offset + chunk.len(), 0);
-    }
-    st.buf[offset..offset + chunk.len()].copy_from_slice(&chunk);
-    for have in &mut st.have[start_frag..start_frag + num_frags] {
-        if !*have {
-            *have = true;
-            st.received += 1;
-        }
+    for (i, frag) in chunk.chunks(FRAGMENT_SIZE).enumerate() {
+        st.frags.insert(start_frag + i, frag.to_vec());
     }
     if !st.complete() {
         return Ok(None);
     }
-    let mut out = std::mem::take(&mut st.buf);
-    out.truncate(st.nbytes);
+    let mut out = Vec::with_capacity(st.nbytes);
+    for frag in st.frags.values() {
+        out.extend_from_slice(frag);
+    }
     let uncompressed = st.uncompressed;
     *st = Transfer::default();
     match uncompressed {
@@ -327,6 +321,19 @@ mod tests {
     fn the_subchannel_can_be_read_from_a_region_that_does_not_parse() {
         assert_eq!(latch_subchannel(&[0b101], 0), Some(5));
         assert_eq!(latch_subchannel(&[], 0), None);
+    }
+
+    /// A client of the relay is anyone with the password: what it declares costs no memory.
+    #[test]
+    fn a_fragment_far_into_a_large_transfer_takes_no_memory_for_the_rest() {
+        let mut r = Reassembler::default();
+        let frags = MAX_TRANSFER / FRAGMENT_SIZE;
+        let first = multi_fragment(0, 0, 1, MAX_TRANSFER, &[1; FRAGMENT_SIZE]);
+        assert_eq!(r.feed(&first, 0).unwrap().completed.len(), 0);
+        let last = multi_fragment(0, frags - 1, 1, 0, &[2; FRAGMENT_SIZE]);
+        assert_eq!(r.feed(&last, 0).unwrap().completed.len(), 0);
+        let held: usize = r.streams.iter().flat_map(|st| st.frags.values()).map(Vec::capacity).sum();
+        assert_eq!(held, 2 * FRAGMENT_SIZE);
     }
 
     /// Found by fuzzing: no fragments, at the very end of a transfer whose last one is short.
