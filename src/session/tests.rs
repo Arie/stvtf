@@ -1,7 +1,8 @@
 use std::time::Duration;
 
-use super::{End, Fatal, Next, Options, Session, drive, finish, replay};
+use super::{End, Fatal, Next, Options, Session, Tap, drive, finish, replay, replay_paced};
 use crate::decode::Lifecycle;
+use crate::net::bits::BitBuf;
 use crate::net::messages::{self, Signon};
 use crate::net::netchan::{self, OutHeader};
 use crate::output::{Line, Status};
@@ -217,4 +218,30 @@ fn a_reconnect_asked_before_any_server_info_is_answered() {
     // Not again for the ack of it, nor while it is still on its way.
     s.advance(Signon::Connected, &mut |_| {});
     assert_eq!(s.out_seq, sent + 1);
+}
+
+struct NoTap;
+
+impl Tap for NoTap {
+    fn stream(&self, _: &BitBuf, _: bool, _: &Lifecycle) {}
+
+    fn flush(&self) {}
+
+    fn want_full_update(&self) -> bool {
+        false
+    }
+
+    fn server_build(&self, _: &str) {}
+}
+
+/// An edited or crafted capture: a time before the first record's is due at once.
+#[test]
+fn a_paced_replay_takes_a_record_timed_before_the_first() {
+    let records: [(u64, &[u8]); 2] = [(1_000, b""), (0, b"")];
+    let tables = crate::builds::tables(crate::builds::CURRENT, None).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut lines = Vec::new();
+    replay_paced(0, &records, &tables, &Options::default(), 1.0, &NoTap, &|| false, &stop, &mut |l| lines.push(l))
+        .unwrap();
+    assert!(matches!(lines.as_slice(), [Line::Status(Status::Disconnected { .. })]), "{lines:?}");
 }

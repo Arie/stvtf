@@ -48,7 +48,8 @@ pub(crate) fn replay_paced(
     let mut start = Instant::now();
     let mut next = |buf: &mut [u8]| -> Result<Next> {
         let Some((t_us, d)) = it.next() else { return Ok(Next::Stop) };
-        let due = Duration::from_micros(t_us - first).div_f64(speed);
+        // A time before the first record's (an edited capture) is due at once.
+        let due = Duration::from_micros(t_us.saturating_sub(first)).div_f64(speed);
         loop {
             if stop.load(Ordering::Relaxed) {
                 return Ok(Next::Stop);
