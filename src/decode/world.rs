@@ -438,32 +438,26 @@ impl World {
     /// both are kept. For a client that has `from`, when the stream's own frame `to` builds on a
     /// frame the client lacks.
     pub(crate) fn delta(&self, state: &ParserState, from: u32, to: u32) -> Option<BitBuf> {
-        let entities = self.delta_entities(state, from, to)?;
-        let msg = PacketEntitiesMessage {
-            entities: entities.into_values().collect(),
-            removed_entities: Vec::new(),
-            max_entries: self.max_entries,
-            delta: Some(from.into()),
-            base_line: BaselineIndex::First,
-            updated_base_line: false,
-        };
-        encode(state, &msg, to)
+        encode(state, &self.delta_packet(state, from, to)?, to)
     }
 
     /// The entities of frame `to` as a delta from frame `from`, as one message without `net_Tick`.
     /// None unless both are kept. It replaces the entity message in a frame's stream, for a client
     /// that has `from` but not the frame that message builds on.
     pub(crate) fn delta_message(&self, state: &ParserState, from: u32, to: u32) -> Option<BitBuf> {
-        let entities = self.delta_entities(state, from, to)?;
-        let msg = PacketEntitiesMessage {
-            entities: entities.into_values().collect(),
+        super::decoder::encode_message(SVC_PACKETENTITIES, &self.delta_packet(state, from, to)?, state)
+    }
+
+    /// The entity message of frame `to` as a delta from frame `from`, if both are kept.
+    fn delta_packet(&self, state: &ParserState, from: u32, to: u32) -> Option<PacketEntitiesMessage> {
+        Some(PacketEntitiesMessage {
+            entities: self.delta_entities(state, from, to)?.into_values().collect(),
             removed_entities: Vec::new(),
             max_entries: self.max_entries,
             delta: Some(from.into()),
             base_line: BaselineIndex::First,
             updated_base_line: false,
-        };
-        super::decoder::encode_message(SVC_PACKETENTITIES, &msg, state)
+        })
     }
 
     /// By entity index, the indexes of the props that changed in any kept frame after `from` up to
