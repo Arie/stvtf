@@ -37,6 +37,14 @@ fn tables_come_only_from_a_readable_demo() {
     assert!(Tables::from_demo_bytes(b"not a demo").is_err());
 }
 
+/// The demo parser is a dependency fed with a file from outside.
+#[test]
+fn a_panic_in_the_demo_parser_is_an_error() {
+    let read: crate::Result<()> = super::demo_file::contained(|| panic!("the parser's"));
+    assert!(matches!(read, Err(crate::Error::Invalid { .. })), "{read:?}");
+    assert_eq!(super::demo_file::contained(|| Ok(7)).unwrap(), 7);
+}
+
 /// Read from `g_SendTableCRC` in that build's `engine_srv.so`.
 #[test]
 fn the_crc_is_the_engines() {

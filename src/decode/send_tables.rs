@@ -27,6 +27,10 @@ impl Tables {
 
     /// Reads the tables from demo bytes; everything after the data tables is ignored.
     pub fn from_demo_bytes(bytes: &[u8]) -> Result<Tables> {
+        super::demo_file::contained(|| Self::read(bytes))
+    }
+
+    fn read(bytes: &[u8]) -> Result<Tables> {
         let mut stream = BitReadStream::new(BitReadBuffer::new(bytes, LittleEndian));
         let header = Header::read(&mut stream)?;
         let handler = DemoHandler::with_analyser(tf_demo_parser::demo::parser::NullHandler);
