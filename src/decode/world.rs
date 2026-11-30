@@ -497,15 +497,28 @@ impl World {
                     // Lists every prop that changed in a frame between, as a server does: a prop
                     // back at its value in `from` may differ on a client that took a frame between.
                     let on_the_way = changed.get(&index).and_then(Option::as_ref);
-                    let mut props: Vec<SendProp> = e
-                        .props
-                        .values()
-                        .filter(|p| {
-                            on_the_way.is_some_and(|c| c.contains(&p.index))
-                                || !o.props.get(p.index).is_some_and(|q| same(&q.value, &p.value))
-                        })
-                        .cloned()
-                        .collect();
+                    // The same entity in both, changed in no frame between: nothing to list.
+                    if Arc::ptr_eq(o, e) && !changed.contains_key(&index) {
+                        continue;
+                    }
+                    let mut props: Vec<SendProp> = Vec::new();
+                    for (i, page) in e.props.0.iter().enumerate() {
+                        let Some(page) = page else { continue };
+                        // A page both share, none of its props changed between: nothing to list.
+                        let first = i as u32 * PAGE;
+                        let kept = o.props.0.get(i).and_then(Option::as_ref).is_some_and(|p| Arc::ptr_eq(p, page));
+                        if kept && on_the_way.is_none_or(|c| c.range(first..first + PAGE).next().is_none()) {
+                            continue;
+                        }
+                        props.extend(
+                            page.iter()
+                                .filter(|p| {
+                                    on_the_way.is_some_and(|c| c.contains(&p.index))
+                                        || !o.props.get(p.index).is_some_and(|q| same(&q.value, &p.value))
+                                })
+                                .cloned(),
+                        );
+                    }
                     self.show_score(state, e, &mut props, false);
                     if !props.is_empty() {
                         entities.insert(index, packet_entity(index, e, UpdateType::Delta, props, Some(from)));
