@@ -67,6 +67,30 @@ pub fn random_password() -> String {
         .collect()
 }
 
+/// Sets its flag when dropped: on a return, and on a panic.
+struct Ended<'a>(&'a AtomicBool);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Runs `clients` on another thread while `upstream` runs. Each is given a flag set when the
+/// other ended, by a panic too: one left running alone would be a relay that looks alive and
+/// plays nothing. The panic is passed on once both ended.
+pub(super) fn side_by_side<T>(clients: impl FnOnce(&AtomicBool) + Send, upstream: impl FnOnce(&AtomicBool) -> T) -> T {
+    let (upstream_ended, clients_ended) = (AtomicBool::new(false), AtomicBool::new(false));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _ended = Ended(&clients_ended);
+            clients(&upstream_ended);
+        });
+        let _ended = Ended(&upstream_ended);
+        upstream(&clients_ended)
+    })
+}
+
 /// A relay: a socket clients connect to, fed by one upstream session.
 pub struct Relay {
     pub(super) sock: UdpSocket,
@@ -136,7 +160,7 @@ impl Relay {
             Some(b) => b,
             None => self,
         };
-        self.serving(stop, || crate::watch::watch_with(w, stop, Some(tap), emit))
+        self.serving(stop, |stop| crate::watch::watch_with(w, stop, Some(tap), emit))
     }
 
     /// Relays the first session of a capture as if it came live, `speed` times as fast. It
@@ -160,7 +184,7 @@ impl Relay {
         let opt = Options { snapshot_hz: 0.0, ..Options::default() };
         self.announce(emit)?;
         let wait = || self.hub().replay_waits();
-        self.serving(stop, || {
+        self.serving(stop, |stop| {
             session::replay_paced(challenge, &datagrams, tables, &opt, speed, self, &wait, stop, emit)
         })
     }
@@ -170,15 +194,10 @@ impl Relay {
         Ok(())
     }
 
-    /// Serves clients on another thread while `upstream` runs.
-    pub(super) fn serving<T>(&self, stop: &AtomicBool, upstream: impl FnOnce() -> T) -> T {
-        let done = AtomicBool::new(false);
-        std::thread::scope(|s| {
-            s.spawn(|| self.serve_clients(stop, &done));
-            let out = upstream();
-            done.store(true, Ordering::Relaxed);
-            out
-        })
+    /// Serves clients on another thread while `upstream` runs. `upstream` stops at the flag it
+    /// is given: set at `stop`, and when the clients' thread panicked.
+    pub(super) fn serving<T>(&self, stop: &AtomicBool, upstream: impl FnOnce(&AtomicBool) -> T) -> T {
+        side_by_side(|done| self.serve_clients(stop, done), upstream)
     }
 
     pub(super) fn serve_clients(&self, stop: &AtomicBool, done: &AtomicBool) {

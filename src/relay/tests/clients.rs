@@ -196,3 +196,47 @@ fn a_client_joining_long_after_a_full_update_waits_for_the_next() {
     b.hub.start_entities(b.addr, Instant::now());
     assert_eq!(b.client_state().phase, Phase::WaitingFull);
 }
+
+/// A thread that panicked must not leave the other running: the process would live on as a relay
+/// that plays nothing, or serves no one, and never be restarted.
+#[test]
+fn a_panic_upstream_or_among_the_clients_ends_the_other() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let until = |ended: &AtomicBool| {
+        while !ended.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for upstream_panics in [true, false] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let both = std::panic::catch_unwind(|| {
+                if upstream_panics {
+                    crate::relay::serve::side_by_side(until, |_| panic!("upstream"));
+                } else {
+                    crate::relay::serve::side_by_side(|_| panic!("clients"), until);
+                }
+            });
+            let _ = tx.send(both.is_err());
+        });
+        let ended = rx.recv_timeout(Duration::from_secs(5));
+        assert_eq!(ended, Ok(true), "upstream panics: {upstream_panics}");
+    }
+}
+
+/// The upstream of a relay stops at `stop`.
+#[test]
+fn the_upstream_of_a_relay_is_told_to_stop() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let relay = Relay::bind(&RelayConfig::new("127.0.0.1:0")).unwrap();
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    relay.serving(&stop, |told| {
+        assert!(!told.load(Ordering::Relaxed));
+        stop.store(true, Ordering::Relaxed);
+        while !told.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(told.load(Ordering::Relaxed));
+    });
+}
