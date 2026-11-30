@@ -210,6 +210,8 @@ fn nothing_yet(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted)
 }
 
+/// Connects to `server`: gets a challenge, then connects with it until the server accepts or
+/// refuses. Each step gives up after `timeout`, both when `wait` is over.
 pub fn connect(
     server: SocketAddr,
     name: &str,
@@ -220,29 +222,8 @@ pub fn connect(
 ) -> Result<Connection> {
     let sock = UdpSocket::bind(ANY_ADDR)?;
     let nonce = random_u32();
-    sock.send_to(&build_getchallenge(nonce), server)?;
     let mut buf = vec![0u8; MAX_DATAGRAM];
-    let deadline = Instant::now() + timeout;
-    // Replies are taken from any address (see `recv_from_port`), so only the nonce tells the
-    // server's reply from a forged one: skip replies without it, and those that do not parse,
-    // rather than fail on them. The last one that did not parse is named if no reply comes.
-    let mut junk: Option<crate::Error> = None;
-    let (ch, from) = loop {
-        let got = recv_from_port(&sock, server.port(), &mut buf, deadline, wait);
-        if wait.over() {
-            return Err(Stopped.into());
-        }
-        let (n, from) = got.with_context(|| match &junk {
-            Some(e) => format!("get a challenge reply (ignored one: {e})"),
-            None => "get a challenge reply".to_string(),
-        })?;
-        match parse_challenge(&buf[..n], nonce) {
-            Ok(Some(ch)) => break (ch, from),
-            Ok(None) => {}
-            Err(e) if e.rejected().is_some() => return Err(e),
-            Err(e) => junk = Some(e),
-        }
-    };
+    let (ch, from) = get_challenge(&sock, server, nonce, &mut buf, timeout, wait)?;
     sock.connect(from)?;
     if ch.auth_proto == AUTH_STEAM {
         return Err(GamePort(server).into());
@@ -286,6 +267,41 @@ pub fn connect(
         return Err(Stopped.into());
     }
     bail!("cannot connect: no accept within {timeout:?}")
+}
+
+/// Sends `server` a getchallenge with `nonce` and returns its challenge, with the address it came
+/// from.
+///
+/// Replies are taken from any address (see `recv_from_port`), so only the nonce tells the
+/// server's reply from a forged one: skip replies without it, and those that do not parse,
+/// rather than fail on them. The last one that did not parse is named if no reply comes.
+fn get_challenge(
+    sock: &UdpSocket,
+    server: SocketAddr,
+    nonce: u32,
+    buf: &mut [u8],
+    timeout: Duration,
+    wait: Wait<'_>,
+) -> Result<(Challenge, SocketAddr)> {
+    sock.send_to(&build_getchallenge(nonce), server)?;
+    let deadline = Instant::now() + timeout;
+    let mut junk: Option<crate::Error> = None;
+    loop {
+        let got = recv_from_port(sock, server.port(), buf, deadline, wait);
+        if wait.over() {
+            return Err(Stopped.into());
+        }
+        let (n, from) = got.with_context(|| match &junk {
+            Some(e) => format!("get a challenge reply (ignored one: {e})"),
+            None => "get a challenge reply".to_string(),
+        })?;
+        match parse_challenge(&buf[..n], nonce) {
+            Ok(Some(ch)) => return Ok((ch, from)),
+            Ok(None) => {}
+            Err(e) if e.rejected().is_some() => return Err(e),
+            Err(e) => junk = Some(e),
+        }
+    }
 }
 
 /// The next datagram from the server's port, on whichever address it answers from: a game
