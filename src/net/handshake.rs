@@ -233,8 +233,8 @@ pub fn connect(
             return Err(Stopped.into());
         }
         let (n, from) = got.with_context(|| match &junk {
-            Some(e) => format!("no challenge reply (ignored one: {e})"),
-            None => "no challenge reply".to_string(),
+            Some(e) => format!("get a challenge reply (ignored one: {e})"),
+            None => "get a challenge reply".to_string(),
         })?;
         match parse_challenge(&buf[..n], nonce) {
             Ok(Some(ch)) => break (ch, from),

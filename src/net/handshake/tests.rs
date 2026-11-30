@@ -214,7 +214,7 @@ fn no_reply_to_a_getchallenge_times_out() {
     let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = silent.local_addr().unwrap();
     let err = connect(addr, "me", "", "1", Duration::from_millis(50), no_end()).err().unwrap();
-    assert!(err.to_string().contains("no challenge reply"), "{err}");
+    assert!(err.to_string().contains("cannot get a challenge reply"), "{err}");
 }
 
 /// We may hold a slot on the server without knowing: it is given back before giving up.
