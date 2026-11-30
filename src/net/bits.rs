@@ -168,15 +168,20 @@ impl BitWriter {
 
     pub fn write_bits(&mut self, val: u32, n: usize) {
         debug_assert!(n <= 32, "write_bits({n})");
-        for i in 0..n {
-            if self.nbits.is_multiple_of(8) {
+        let mut val = if n < 32 { val & ((1 << n) - 1) } else { val };
+        let mut left = n;
+        // A byte's free bits at a time.
+        while left > 0 {
+            let used = self.nbits % 8;
+            if used == 0 {
                 self.bytes.push(0);
             }
-            if (val >> i) & 1 == 1 {
-                let last = self.bytes.len() - 1;
-                self.bytes[last] |= 1 << (self.nbits % 8);
-            }
-            self.nbits += 1;
+            let take = (8 - used).min(left);
+            let last = self.bytes.len() - 1;
+            self.bytes[last] |= ((val & ((1 << take) - 1)) as u8) << used;
+            val >>= take;
+            left -= take;
+            self.nbits += take;
         }
     }
 
