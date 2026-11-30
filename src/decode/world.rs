@@ -12,7 +12,7 @@
 //! lacks them, so none of the stream's entity messages can go to a client: each is written anew
 //! (see [`World::own_baselines`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use tf_demo_parser::ParserState;
@@ -69,7 +69,33 @@ impl Props {
     fn values(&self) -> impl Iterator<Item = &SendProp> {
         self.0.iter().flatten().flat_map(|l| l.iter())
     }
+
+    /// The props whose value differs from `before`'s, and those in `listed`, by index. A page
+    /// both share has none that differ, so only its listed props are looked for.
+    fn differing<'a>(
+        &'a self,
+        before: &'a Props,
+        listed: Option<&'a BTreeSet<u32>>,
+    ) -> impl Iterator<Item = &'a SendProp> {
+        let is_listed = move |index: u32| listed.is_some_and(|l| l.contains(&index));
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, page)| {
+                let page = page.as_ref()?;
+                let first = i as u32 * PAGE;
+                let shared = before.0.get(i).and_then(Option::as_ref).is_some_and(|p| Arc::ptr_eq(p, page));
+                let any_listed = listed.is_some_and(|l| l.range(first..first + PAGE).next().is_some());
+                (!shared || any_listed).then_some(page)
+            })
+            .flat_map(|page| page.iter())
+            .filter(move |p| is_listed(p.index) || !before.get(p.index).is_some_and(|q| same(&q.value, &p.value)))
+    }
 }
+
+/// By entity index, the props that changed in the frames between two: None when the entity must
+/// enter anew.
+type Changed = BTreeMap<u32, Option<BTreeSet<u32>>>;
 
 /// A frame's entities, by index: a slot per index, so copying one for the next frame is cheap.
 #[derive(Clone, Default)]
@@ -443,8 +469,8 @@ impl World {
     /// By entity index, the indexes of the props that changed in any kept frame after `from` up to
     /// `to`. None (the entity must enter anew) when the entity was gone, or was a different
     /// entity, in a frame between.
-    fn changed_between(&self, from: u32, to: u32) -> BTreeMap<u32, Option<std::collections::BTreeSet<u32>>> {
-        let mut changed: BTreeMap<u32, Option<std::collections::BTreeSet<u32>>> = BTreeMap::new();
+    fn changed_between(&self, from: u32, to: u32) -> Changed {
+        let mut changed = Changed::new();
         let way: Vec<&Frame> = self.frames.iter().filter(|(t, _)| (from..=to).contains(t)).map(|(_, f)| f).collect();
         for pair in way.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -453,21 +479,8 @@ impl World {
                     (None, None) => {}
                     (Some(x), Some(y)) if Arc::ptr_eq(x, y) => {}
                     (Some(x), Some(y)) if x.class == y.class && x.serial == y.serial => {
-                        let Some(set) = changed.entry(index).or_insert_with(|| Some(std::collections::BTreeSet::new()))
-                        else {
-                            continue;
-                        };
-                        for (i, page) in y.props.0.iter().enumerate() {
-                            let Some(page) = page else { continue };
-                            let before = x.props.0.get(i).and_then(Option::as_ref);
-                            if before.is_some_and(|p| Arc::ptr_eq(p, page)) {
-                                continue;
-                            }
-                            set.extend(
-                                page.iter()
-                                    .filter(|p| !x.props.get(p.index).is_some_and(|q| same(&q.value, &p.value)))
-                                    .map(|p| p.index),
-                            );
+                        if let Some(set) = changed.entry(index).or_insert_with(|| Some(BTreeSet::new())) {
+                            set.extend(y.props.differing(&x.props, None).map(|p| p.index));
                         }
                     }
                     _ => {
@@ -494,31 +507,14 @@ impl World {
         for (index, e) in new.iter() {
             match old.get(index) {
                 Some(o) if o.class == e.class && o.serial == e.serial && changed.get(&index) != Some(&None) => {
-                    // Lists every prop that changed in a frame between, as a server does: a prop
-                    // back at its value in `from` may differ on a client that took a frame between.
-                    let on_the_way = changed.get(&index).and_then(Option::as_ref);
                     // The same entity in both, changed in no frame between: nothing to list.
                     if Arc::ptr_eq(o, e) && !changed.contains_key(&index) {
                         continue;
                     }
-                    let mut props: Vec<SendProp> = Vec::new();
-                    for (i, page) in e.props.0.iter().enumerate() {
-                        let Some(page) = page else { continue };
-                        // A page both share, none of its props changed between: nothing to list.
-                        let first = i as u32 * PAGE;
-                        let kept = o.props.0.get(i).and_then(Option::as_ref).is_some_and(|p| Arc::ptr_eq(p, page));
-                        if kept && on_the_way.is_none_or(|c| c.range(first..first + PAGE).next().is_none()) {
-                            continue;
-                        }
-                        props.extend(
-                            page.iter()
-                                .filter(|p| {
-                                    on_the_way.is_some_and(|c| c.contains(&p.index))
-                                        || !o.props.get(p.index).is_some_and(|q| same(&q.value, &p.value))
-                                })
-                                .cloned(),
-                        );
-                    }
+                    // Lists every prop that changed in a frame between, as a server does: a prop
+                    // back at its value in `from` may differ on a client that took a frame between.
+                    let on_the_way = changed.get(&index).and_then(Option::as_ref);
+                    let mut props: Vec<SendProp> = e.props.differing(&o.props, on_the_way).cloned().collect();
                     self.show_score(state, e, &mut props, false);
                     if !props.is_empty() {
                         entities.insert(index, packet_entity(index, e, UpdateType::Delta, props, Some(from)));
