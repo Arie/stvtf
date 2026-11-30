@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::time::Instant;
 
 use super::backlog::Backlog;
+use super::queue::Queue;
 use super::transfer::Outgoing;
 use super::tuning::{FULL_UPDATE_GRACE, KEY_WAIT, NOTES_AFTER_ENTERING};
 use super::{ClientMsg, client_messages};
@@ -32,7 +33,7 @@ pub(super) struct TableChange {
     pub(super) first: Option<u32>,
     /// It came in a played datagram.
     pub(super) in_datagram: bool,
-    /// Its place among the reliable messages (see [`Client::reliable_place`]).
+    /// The place of its reliable copy (see [`Queue`]).
     pub(super) place: u64,
     pub(super) msg: BitBuf,
 }
@@ -60,7 +61,7 @@ pub(super) struct Client {
     /// The signon state the client must echo before it gets more of the backlog.
     pub(super) gate: Option<Signon>,
     /// Reliable messages not yet in a transfer.
-    pub(super) queue: Vec<BitBuf>,
+    pub(super) queue: Queue,
     /// When to give it the notes again: once its HUD is up, and past a HUD reset (see
     /// [`Hub::notes`](super::hub::Hub::notes)). Two separate times: a reset must not delay or
     /// bring forward the other.
@@ -88,9 +89,7 @@ pub(super) struct Client {
     /// Full updates it did not ack, in a row. After one, the next goes reliably: a datagram that
     /// size is lost whole with any of its parts.
     pub(super) keys_lost: u32,
-    /// How many reliable messages it has.
-    reliable_got: u64,
-    /// The place of its full update among the reliable messages, if it went reliably.
+    /// The place of its full update in the queue, if it went reliably.
     pub(super) key_place: Option<u64>,
     /// Table changes that go before its entities until it acks a frame that had them and has
     /// their reliable copies (else `GetClassBaseline failed`).
@@ -120,7 +119,7 @@ impl Client {
             cursor: 0,
             // The client opens with net_SignonState(CONNECTED); then the backlog starts.
             gate: Some(Signon::Connected),
-            queue: Vec::new(),
+            queue: Queue::default(),
             notes_entered: None,
             notes_reset: None,
             outgoing: None,
@@ -135,7 +134,6 @@ impl Client {
             keyed: None,
             keys_lost: 0,
             tables_unacked: Vec::new(),
-            reliable_got: 0,
             key_place: None,
             held: false,
         }
@@ -194,7 +192,7 @@ impl Client {
             (self.acked, self.keyed) = (Some(tick), None);
             self.keys_lost = 0;
             // A reliable copy still to come would set the table back to an older change.
-            let got = self.reliable_got;
+            let got = self.reliable_settled();
             self.tables_unacked.retain(|t| t.first.is_none_or(|f| f > tick) || t.place > got);
         }
     }
@@ -236,14 +234,13 @@ impl Client {
 
     /// Whether its full update is in a reliable transfer not acked yet.
     pub(super) fn key_on_its_way(&self) -> bool {
-        self.key_place.is_some_and(|p| p > self.reliable_got)
+        self.key_place.is_some_and(|p| p > self.reliable_settled())
     }
 
-    /// The place of the last message queued among the reliable messages: the client has it once
-    /// it acked that many.
-    pub(super) fn reliable_place(&self) -> u64 {
-        let sending = self.outgoing.as_ref().map_or(0, Outgoing::msgs);
-        self.reliable_got + (sending + self.queue.len()) as u64
+    /// The place of the last reliable message no longer on its way: the client acked it, or it
+    /// was dropped. Those after it are in the transfer or in the queue.
+    fn reliable_settled(&self) -> u64 {
+        self.outgoing.as_ref().map_or(self.queue.left(), Outgoing::after)
     }
 
     /// Whether reliable data waits to be sent or acked.
@@ -347,7 +344,6 @@ impl Client {
     /// It got all that was to be sent reliably.
     #[cfg(test)]
     pub(super) fn got_all_reliably(&mut self) {
-        self.reliable_got = self.reliable_place();
         self.outgoing = None;
         self.queue.clear();
     }
@@ -357,7 +353,6 @@ impl Client {
         let Some(o) = &mut self.outgoing else { return };
         o.acked(h, &mut self.out_reliable_state);
         if o.done() {
-            self.reliable_got += o.msgs() as u64;
             self.outgoing = None;
         }
     }

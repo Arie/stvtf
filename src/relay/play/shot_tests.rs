@@ -79,7 +79,7 @@ impl Watcher {
         let state = self.dec.dec.parser_state_for_tests();
         for c in relay.hub().clients.values_mut() {
             let sent = c.outgoing.take().map(|o| o.data().to_vec());
-            for bytes in sent.into_iter().chain(c.queue.drain(..).map(|m| m.bytes().to_vec())) {
+            for bytes in sent.into_iter().chain(c.queue.take(c.queue.len()).iter().map(|m| m.bytes().to_vec())) {
                 let mut read =
                     bitbuffer::BitReadStream::new(bitbuffer::BitReadBuffer::new(&bytes, bitbuffer::LittleEndian));
                 while read.bits_left() > 6 {

@@ -1,5 +1,6 @@
 //! A reliable transfer to a client: messages packed into fragments, sent a few at a time.
 
+use super::queue::Queue;
 use crate::net::bits::{BitBuf, BitWriter};
 use crate::net::compress;
 use crate::net::netchan::Header;
@@ -16,8 +17,8 @@ const MAX_TRANSFER: usize = 60_000;
 /// subchannels at once (as the engine sends one).
 pub(super) struct Outgoing {
     data: Vec<u8>,
-    /// How many messages it carries.
-    msgs: usize,
+    /// The place of the last message queued before those it carries.
+    after: u64,
     /// Set when `data` is compressed: the size it inflates to.
     uncompressed: Option<u32>,
     frags: usize,
@@ -43,7 +44,7 @@ impl Outgoing {
     }
 
     /// A transfer of the messages at the front of `queue`, up to `MAX_TRANSFER` bytes.
-    pub(super) fn take(queue: &mut Vec<BitBuf>) -> Self {
+    pub(super) fn take(queue: &mut Queue) -> Self {
         let mut w = BitWriter::new();
         let mut taken = 0;
         for m in queue.iter() {
@@ -53,7 +54,8 @@ impl Outgoing {
             w.write_buf(m);
             taken += 1;
         }
-        queue.drain(..taken);
+        let after = queue.left();
+        queue.take(taken);
         // The bits after the last message are zeros: net_NOP, which a client skips.
         let mut data = w.into_bytes();
         let mut uncompressed = None;
@@ -66,11 +68,11 @@ impl Outgoing {
         }
         let frags = data.len().div_ceil(FRAGMENT_SIZE);
         tracing::debug!("relay: transfer of {} bytes ({:?} uncompressed), {frags} fragments", data.len(), uncompressed);
-        Outgoing { data, msgs: taken, uncompressed, frags, next: 0, inflight: Default::default(), lost: Vec::new() }
+        Outgoing { data, after, uncompressed, frags, next: 0, inflight: Default::default(), lost: Vec::new() }
     }
 
-    pub(super) fn msgs(&self) -> usize {
-        self.msgs
+    pub(super) fn after(&self) -> u64 {
+        self.after
     }
 
     pub(super) fn done(&self) -> bool {
@@ -163,13 +165,12 @@ mod tests {
             x ^= x << 5;
             x
         };
-        let mut queue: Vec<BitBuf> = (0..1300)
-            .map(|_| {
-                let mut w = BitWriter::new();
-                w.write_bits(noise(), 32);
-                w.finish()
-            })
-            .collect();
+        let mut queue = Queue::default();
+        queue.extend((0..1300).map(|_| {
+            let mut w = BitWriter::new();
+            w.write_bits(noise(), 32);
+            w.finish()
+        }));
         let want: Vec<u8> = queue.iter().flat_map(|b| b.bytes().to_vec()).collect();
         let mut o = Outgoing::take(&mut queue);
         assert_eq!(queue.len(), 0);
@@ -186,7 +187,8 @@ mod tests {
 
     #[test]
     fn compressed_transfer_reassembles() {
-        let mut queue = vec![BitBuf::from_bytes(vec![7u8; 5000])];
+        let mut queue = Queue::default();
+        queue.push(BitBuf::from_bytes(vec![7u8; 5000]));
         let o = Outgoing::take(&mut queue);
         assert!(o.uncompressed.is_some() && o.frags <= FRAGMENTS_PER_PACKET, "{} fragments", o.frags);
         let got = Reassembler::default().feed(o.region(0, 0, o.frags).bytes(), 0).unwrap().completed;

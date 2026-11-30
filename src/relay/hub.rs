@@ -168,7 +168,7 @@ impl Hub {
                 // it reconnects too.
                 c.ask_to_reconnect(&reconnect);
             } else {
-                c.queue.retain(|m| *m == reconnect);
+                c.queue.keep_only(&reconnect);
                 c.gate = c.gate.filter(|g| *g == Signon::Connected);
             }
             c.cursor = 0;
@@ -349,8 +349,7 @@ impl Hub {
                 if c.keys_lost > 0 {
                     // The last was lost: this one reliably.
                     tracing::debug!("relay: {addr} gets it reliably");
-                    c.queue.push(key.clone());
-                    c.key_place = Some(c.reliable_place());
+                    c.key_place = Some(c.queue.push(key.clone()));
                     c.queue.extend(since.iter().cloned());
                     self.out.burst(*addr, c, Empty::Send, now);
                     continue;

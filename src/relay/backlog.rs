@@ -106,18 +106,16 @@ impl Backlog {
                 Delivery::InDatagrams { queue } if c.phase == Phase::Active && at_end => {
                     c.cursor += 1;
                     if queue {
-                        c.queue.push(msg.clone());
-                        let place = c.reliable_place();
+                        let place = c.queue.push(msg.clone());
                         c.tables_unacked.push(TableChange { first: None, in_datagram: true, place, msg: msg.clone() });
                     }
                 }
                 Delivery::Reliably if c.phase != Phase::Signon && at_end => {
-                    c.queue.push(msg.clone());
+                    let place = c.queue.push(msg.clone());
                     c.cursor += 1;
                     // Before its next entities too: a demo's change to the same table could
                     // come in a datagram first.
                     if c.phase == Phase::Active {
-                        let place = c.reliable_place();
                         c.tables_unacked.push(TableChange { first: None, in_datagram: false, place, msg: msg.clone() });
                     }
                 }

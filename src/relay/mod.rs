@@ -34,6 +34,7 @@ mod handover;
 mod hub;
 mod out;
 mod play;
+mod queue;
 mod serve;
 mod server_msg;
 mod transfer;

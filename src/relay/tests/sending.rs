@@ -11,9 +11,8 @@ fn the_first_block_goes_alone_then_all_subchannels_at_once() {
             x as u8
         })
         .collect();
-    let mut queue = vec![BitBuf::from_bytes(noise)];
     let mut c = Client::new("x".into(), 1, 2, Instant::now());
-    c.queue.append(&mut queue);
+    c.queue.push(BitBuf::from_bytes(noise));
     let first = c.next_region(1).unwrap();
     assert!(c.next_region(2).is_none(), "nothing before the first block is acked");
     let mut r = Reassembler::default();
@@ -105,7 +104,10 @@ fn notes_go_again_once_a_client_is_in_and_after_a_hud_reset() {
     hub.set_notes(vec![note.clone()]);
     let now = Instant::now();
     hub.clients.get_mut(&active).unwrap().enter_notes(&hub.notes.clone(), now);
-    let queued = |hub: &mut Hub| std::mem::take(&mut hub.clients.get_mut(&active).unwrap().queue);
+    let queued = |hub: &mut Hub| {
+        let queue = &mut hub.clients.get_mut(&active).unwrap().queue;
+        queue.take(queue.len())
+    };
     assert_eq!(queued(&mut hub), std::slice::from_ref(&note), "with its entities");
     hub.send_due_notes(now);
     assert_eq!(queued(&mut hub), [], "not yet");
@@ -158,7 +160,7 @@ fn tables_set_back_go_again_on_every_jump_back() {
         hub.upstream_flush();
         hub.clients.get_mut(&active).unwrap().queue.clear();
         hub.set_tables_back(std::slice::from_ref(&later), std::slice::from_ref(&back));
-        assert_eq!(hub.clients[&active].queue, std::slice::from_ref(&back), "jump back {round}");
+        assert_eq!(&*hub.clients[&active].queue, std::slice::from_ref(&back), "jump back {round}");
     }
 }
 
@@ -211,7 +213,7 @@ fn an_ack_counts_while_other_reliable_data_is_on_its_way() {
     c.ack(10);
     assert_eq!(c.acked, Some(10));
     c.keyed_at(20, Instant::now());
-    c.key_place = Some(c.reliable_place());
+    c.key_place = Some(c.queue.place());
     c.ack(20);
     assert_eq!(c.acked, None);
 }
@@ -254,13 +256,31 @@ fn a_table_change_sent_reliably_only_goes_before_the_next_entities() {
 #[test]
 fn a_client_out_of_the_game_waits_for_no_full_update() {
     let mut c = Client::new("a".into(), 1, 1, Instant::now());
-    c.queue.push(messages::tick(0));
-    (c.key_place, c.keys_lost) = (Some(c.reliable_place()), 1);
+    (c.key_place, c.keys_lost) = (Some(c.queue.push(messages::tick(0))), 1);
     c.set_phase(Phase::WaitingFull, Instant::now());
     assert!(!c.key_on_its_way());
     assert_eq!(c.keys_lost, 1, "the next still goes reliably");
     c.set_phase(Phase::Signon, Instant::now());
     assert_eq!(c.keys_lost, 0);
+}
+
+/// A full update dropped from the queue with a client told to reconnect is not on its way, and
+/// the message queued after it is not taken for it.
+#[test]
+fn a_full_update_dropped_from_the_queue_is_not_on_its_way() {
+    let mut c = Client::new("a".into(), 1, 1, Instant::now());
+    c.key_place = Some(c.queue.push(messages::tick(0)));
+    assert!(c.key_on_its_way());
+    c.ask_to_reconnect(&messages::signonstate(Signon::Connected, -1));
+    assert!(!c.key_on_its_way());
+    assert_eq!(c.queue.len(), 1, "the reconnect");
+    // Nor one in a transfer that is dropped.
+    c.key_place = Some(c.queue.push(messages::tick(0)));
+    assert!(c.next_region(1).is_some() && c.key_on_its_way());
+    c.outgoing = None;
+    assert!(!c.key_on_its_way());
+    c.key_place = Some(c.queue.push(messages::tick(0)));
+    assert!(c.key_on_its_way());
 }
 
 /// The client takes and acks the transfer at the front of the queue.
@@ -292,8 +312,7 @@ fn gets_a_transfer(c: &mut Client, seq: &mut i32) {
 fn a_full_update_in_a_later_transfer_holds_its_ack_back() {
     let mut c = Client::new("a".into(), 1, 1, Instant::now());
     c.queue.push(messages::tick(0));
-    c.queue.push(BitBuf::from_bytes(vec![0; 60_000]));
-    c.key_place = Some(c.reliable_place());
+    c.key_place = Some(c.queue.push(BitBuf::from_bytes(vec![0; 60_000])));
     c.keyed_at(10, Instant::now());
     let mut seq = 1;
     gets_a_transfer(&mut c, &mut seq);
@@ -314,8 +333,7 @@ fn a_table_change_goes_before_the_entities_until_its_reliable_copy_arrived() {
     c.keyed_at(10, Instant::now());
     c.ack(10);
     let (change, stream) = (messages::tick(1), messages::tick(2));
-    c.queue.push(change.clone());
-    let place = c.reliable_place();
+    let place = c.queue.push(change.clone());
     c.tables_unacked.push(TableChange { first: None, in_datagram: true, place, msg: change });
     assert!(c.with_tables_unacked(11, &stream).is_none(), "the datagram has it");
     c.sent_frame(11);
