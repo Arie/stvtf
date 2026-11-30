@@ -58,6 +58,9 @@ const REJECT_REASON: usize = 9;
 /// Offsets in a 'q' getchallenge (the nonce) and a 'k' connect: protocol, auth protocol, the
 /// server's challenge, the nonce, then name and password.
 const GETCHALLENGE_NONCE: usize = 5;
+/// A getchallenge as the engine sends it, padding and all. A shorter one gets no reply: the
+/// padding is what keeps the reply (8 bytes more) from being a few times what asked for it.
+const GETCHALLENGE_LEN: usize = GETCHALLENGE_NONCE + 4 + PADDING.len() + 1;
 const CONNECT_PROTOCOL: usize = 5;
 const CONNECT_CHALLENGE: usize = 13;
 const CONNECT_NONCE: usize = 17;
@@ -389,7 +392,9 @@ pub fn parse_from_client(data: &[u8]) -> Option<FromClient> {
         return None;
     }
     match data[OOB_KIND] {
-        C2S_GETCHALLENGE => Some(FromClient::GetChallenge { nonce: le_u32(data, GETCHALLENGE_NONCE)? }),
+        C2S_GETCHALLENGE if data.len() >= GETCHALLENGE_LEN => {
+            Some(FromClient::GetChallenge { nonce: le_u32(data, GETCHALLENGE_NONCE)? })
+        }
         C2S_CONNECT => {
             let mut pos = CONNECT_NAME;
             Some(FromClient::Connect {

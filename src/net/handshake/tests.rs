@@ -50,6 +50,17 @@ fn connect_packet_layout() {
     assert_eq!(strings[3].len(), 32);
 }
 
+/// Anyone can forge a getchallenge's source address: one without the engine's padding would get
+/// three times its size sent to that address.
+#[test]
+fn a_getchallenge_without_its_padding_is_not_one() {
+    let query = build_getchallenge(5);
+    assert_eq!(query.len(), GETCHALLENGE_LEN);
+    assert_eq!(parse_from_client(&query[..GETCHALLENGE_LEN - 1]), None);
+    assert_eq!(parse_from_client(&query[..GETCHALLENGE_NONCE + 4]), None, "the nonce alone");
+    assert!(build_challenge(99, 5).len() <= query.len() + 8);
+}
+
 #[test]
 fn challenge_parse_and_reject() {
     let mut ok = vec![0xff, 0xff, 0xff, 0xff, b'A'];

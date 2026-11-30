@@ -27,9 +27,11 @@ connection, so it costs the server no slot. In the library it is `Watch::relay`,
 - **Status line**: once the relay listens, `{"type":"status","state":"relay","listen":"0.0.0.0:27121"}`
   (with `time`).
   The address is useful with port 0, which picks a free port.
-- **No reflection**: a connectionless reply is never larger than the query, until the address
+- **No amplification**: a connectionless reply is no larger than the query, until the address
   has proved itself by echoing a challenge. `A2S_INFO` first gets a challenge, as on current
-  srcds, and a connect with a wrong challenge gets no reply at all. The challenges are derived
+  srcds, and a connect with a wrong challenge gets no reply at all. The one exception is the
+  challenge a game client asks for to connect: its 20-byte request gets 28 bytes, as from a
+  server, and a shorter request gets no reply. The challenges are derived
   from the address with a secret key, so nothing is stored before a client connects.
 - **Log**: a line each through `tracing` (the CLI writes them to stderr) for a
   client that connects, gives a wrong password, leaves or times out (how long it was silent, and

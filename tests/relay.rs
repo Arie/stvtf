@@ -230,6 +230,27 @@ fn connectionless_replies_are_no_larger_than_their_queries_until_a_challenge_com
     });
 }
 
+/// A getchallenge is answered as a server answers it, with 8 bytes more than a game client's 20.
+/// One cut short of its padding gets nothing: the reply would be three times its size.
+#[test]
+fn a_getchallenge_without_its_padding_gets_no_reply() {
+    with_relay(&config("pw", 10), |addr| {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sock.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let mut buf = [0u8; 2048];
+        let query = [OOB.as_slice(), b"q", &[1, 2, 3, 4], b"0000000000\0"].concat();
+        for short in [&query[..9], &query[..19]] {
+            sock.send_to(short, &addr).unwrap();
+            assert!(sock.recv(&mut buf).is_err(), "a reply to {} bytes", short.len());
+        }
+        sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        sock.send_to(&query, &addr).unwrap();
+        let n = sock.recv(&mut buf).unwrap();
+        assert_eq!(buf[4], b'A');
+        assert!(n <= query.len() + 8, "{n} bytes for {}", query.len());
+    });
+}
+
 /// `connect --relay`: a watch passing its server on. Its upstream here is another relay, so
 /// the second-hand client must get what a client of the first would.
 #[test]

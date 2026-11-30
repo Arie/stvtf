@@ -20,8 +20,10 @@
 //!   reach a client up to about a round trip behind the datagrams: 12 ticks at most, on 8% of
 //!   a capture's lines, with 200 ms of ping. Their own order stays.
 //!
-//! Connectionless replies are never larger than what asked for them, unless the address proved
-//! it is real by answering a challenge, so the relay cannot be used to reflect traffic.
+//! Connectionless replies are no larger than what asked for them, unless the address proved it
+//! is real by answering a challenge, so the relay cannot be used to amplify traffic. The one
+//! exception is the server's own: a game client's 20-byte getchallenge gets a 28-byte challenge,
+//! and a shorter getchallenge gets nothing.
 
 mod addr;
 mod admission;
