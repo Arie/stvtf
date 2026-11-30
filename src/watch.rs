@@ -170,27 +170,11 @@ pub(crate) fn watch_with(
         if wait.over() {
             return Ok(());
         }
-        // The server refuses any build but its own, and may update while we watch, so ask each
-        // time. A2S_INFO is unauthenticated (and taken from any address, see handshake), but a
-        // forged build only gets this attempt refused, so it cannot end the watch.
-        build = match &w.build {
-            Some(b) => b.clone(),
-            None => match handshake::a2s_version(server, A2S_TIMEOUT, wait) {
-                Ok(b) if plausible_build(&b) => b,
-                _ => build,
-            },
-        };
+        build = server_build(w, server, wait, build);
         if let Some(tap) = tap {
             tap.server_build(&build);
         }
-        // Most updates keep the class tables, so a build we have no data for gets those of the
-        // current build; if they did change, the server says so and that is fatal.
-        let known = w.build.is_some() || crate::builds::builtin(&build).is_some();
-        let source = if known { build.as_str() } else { crate::builds::CURRENT };
-        let (_, class_tables) = match loaded.take() {
-            Some((s, t)) if s == source => loaded.insert((s, t)),
-            _ => loaded.insert((source.to_string(), crate::builds::tables(source, w.tables.as_deref())?)),
-        };
+        let class_tables = class_tables(w, &build, &mut loaded)?;
         opt.crc = w.crc.unwrap_or_else(|| class_tables.sendtable_crc());
         if let Some(tap) = tap {
             tap.tables(class_tables);
@@ -250,6 +234,35 @@ pub(crate) fn watch_with(
             std::thread::sleep(STOP_POLL);
         }
     }
+}
+
+/// The build to connect with: [`Watch::build`], else the server's, else `last`.
+///
+/// The server refuses any build but its own, and may update while we watch, so this asks each
+/// time. `A2S_INFO` is unauthenticated (and taken from any address, see handshake), but a forged
+/// build only gets this attempt refused, so it cannot end the watch.
+fn server_build(w: &Watch, server: SocketAddr, wait: Wait<'_>, last: String) -> String {
+    match &w.build {
+        Some(b) => b.clone(),
+        None => match handshake::a2s_version(server, A2S_TIMEOUT, wait) {
+            Ok(b) if plausible_build(&b) => b,
+            _ => last,
+        },
+    }
+}
+
+/// The class tables for `build`, kept in `loaded` while the build's tables stay the same.
+///
+/// Most updates keep the class tables, so a build we have no data for gets those of the current
+/// build; if they did change, the server says so and that is fatal.
+fn class_tables<'a>(w: &Watch, build: &str, loaded: &'a mut Option<(String, Tables)>) -> Result<&'a Tables> {
+    let known = w.build.is_some() || crate::builds::builtin(build).is_some();
+    let source = if known { build } else { crate::builds::CURRENT };
+    let (_, tables) = match loaded.take() {
+        Some((s, t)) if s == source => loaded.insert((s, t)),
+        _ => loaded.insert((source.to_string(), crate::builds::tables(source, w.tables.as_deref())?)),
+    };
+    Ok(tables)
 }
 
 /// Whether an `A2S_INFO` version looks like a TF2 build, and so is fit to send back.
