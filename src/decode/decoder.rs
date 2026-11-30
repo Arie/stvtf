@@ -4,16 +4,18 @@ use bitbuffer::{BitRead, BitReadBuffer, BitReadStream, LittleEndian};
 use tf_demo_parser::ParserState;
 use tf_demo_parser::demo::data::DemoTick;
 use tf_demo_parser::demo::message::generated::SignOnState;
-use tf_demo_parser::demo::message::{Message, MessageType};
+use tf_demo_parser::demo::message::packetentities::PacketEntitiesMessage;
+use tf_demo_parser::demo::message::{Message, MessageType, NetTickMessage, ServerInfoMessage};
 use tf_demo_parser::demo::packet::Packet;
 use tf_demo_parser::demo::packet::message::{MessagePacket, MessagePacketMeta};
-use tf_demo_parser::demo::parser::{DemoHandler, Parse};
+use tf_demo_parser::demo::parser::state::Baseline;
+use tf_demo_parser::demo::parser::{DemoHandler, Encode, Parse};
 
 use super::Tables;
 use super::extract::Extractor;
 use crate::Result;
 use crate::net::bits::{BitBuf, BitReader, BitWriter};
-use crate::net::messages::{Signon, TYPE_BITS};
+use crate::net::messages::{NET_DISCONNECT, SVC_UPDATESTRINGTABLE, Signon, TYPE_BITS};
 use crate::output::Line;
 
 /// What the session needs to know from the streams it just fed.
@@ -77,7 +79,7 @@ pub(crate) enum Entities {
 }
 
 /// A stream's own baselines (see [`super::scene::View::baselines`]).
-pub(crate) struct Baselines(pub(super) Box<[tf_demo_parser::demo::parser::state::Baseline; 2]>);
+pub(crate) struct Baselines(pub(super) Box<[Baseline; 2]>);
 
 pub(crate) struct Decoder {
     pub(super) handler: DemoHandler<Extractor>,
@@ -114,7 +116,7 @@ impl Decoder {
     }
 
     /// Records the stream's `ServerInfo`. Returns its count of map loads and its map.
-    pub(super) fn server_info(&mut self, i: &tf_demo_parser::demo::message::ServerInfoMessage) -> (i32, String) {
+    pub(super) fn server_info(&mut self, i: &ServerInfoMessage) -> (i32, String) {
         self.players_own = !i.stv;
         if let (true, Some(w)) = (self.players_own, &mut self.scene.world) {
             w.set_player(u32::from(i.player_slot) + 1);
@@ -139,7 +141,7 @@ impl Decoder {
     /// The server tick of message stream `data` (its `net_Tick`). Changes no decoder state.
     pub(crate) fn frame_tick(&self, data: &[u8]) -> Option<u32> {
         self.find_message(data, MessageType::NetTick, |stream, _| {
-            tf_demo_parser::demo::message::NetTickMessage::read(stream).ok().map(|m| u32::from(m.tick))
+            NetTickMessage::read(stream).ok().map(|m| u32::from(m.tick))
         })
     }
 
@@ -206,7 +208,7 @@ impl Decoder {
                 Ok(id) => id,
                 Err(_) => break,
             };
-            if u32::from(id) == crate::net::messages::NET_DISCONNECT {
+            if u32::from(id) == NET_DISCONNECT {
                 // net_Disconnect never appears in demos, so the parser has no type for it.
                 let reason: String = stream.read().unwrap_or_default();
                 life.disconnect = Some(reason);
@@ -377,7 +379,7 @@ pub(super) fn find_message<T>(
 /// The entities in message stream `data`, if any: in full, or as a delta from which frame.
 pub(super) fn entities_in(state: &ParserState, data: &[u8]) -> Option<Entities> {
     find_message(state, data, MessageType::PacketEntities, |stream, state| {
-        let pe = tf_demo_parser::demo::message::packetentities::PacketEntitiesMessage::parse(stream, state).ok()?;
+        let pe = PacketEntitiesMessage::parse(stream, state).ok()?;
         Some(pe.delta.map_or(Entities::Full, |b| Entities::Delta(u32::from(b))))
     })
 }
@@ -395,7 +397,7 @@ pub(super) fn replace_messages(
     let mut spans = Vec::with_capacity(life.spans.len());
     for (n, span) in life.spans.iter().enumerate() {
         let encoded = moved.iter().find(|&&k| spans_of[k] == n).and_then(|&k| match &messages[k] {
-            Message::UpdateStringTable(u) => encode_message(crate::net::messages::SVC_UPDATESTRINGTABLE, u, state),
+            Message::UpdateStringTable(u) => encode_message(SVC_UPDATESTRINGTABLE, u, state),
             _ => None,
         });
         let msg = encoded.unwrap_or_else(|| BitReader::slice(data, span.bits.clone()));
@@ -408,11 +410,7 @@ pub(super) fn replace_messages(
 }
 
 /// `msg` as a message stream that holds only it, with its type `svc` first.
-pub(super) fn encode_message(
-    svc: u32,
-    msg: &impl tf_demo_parser::demo::parser::Encode,
-    state: &ParserState,
-) -> Option<BitBuf> {
+pub(super) fn encode_message(svc: u32, msg: &impl Encode, state: &ParserState) -> Option<BitBuf> {
     let mut bytes = Vec::new();
     let nbits = {
         let mut s = bitbuffer::BitWriteStream::new(&mut bytes, LittleEndian);
@@ -426,9 +424,7 @@ pub(super) fn encode_message(
 }
 
 /// The `PacketEntities` messages among `messages`.
-pub(super) fn entity_frames(
-    messages: &[Message<'_>],
-) -> Vec<tf_demo_parser::demo::message::packetentities::PacketEntitiesMessage> {
+pub(super) fn entity_frames(messages: &[Message<'_>]) -> Vec<PacketEntitiesMessage> {
     messages
         .iter()
         .filter_map(|m| match m {
