@@ -1,14 +1,15 @@
 //! Playing frames to the clients in the game: as they are when a game client can follow them,
 //! else with their entities written anew, or a full update instead.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use super::Want;
 use super::cursor::{for_watchers, with_entities, without_cues, without_entities};
 use super::player::Player;
-use crate::decode::{Decoder, Entities};
+use crate::decode::{Decoder, Entities, Lifecycle};
 use crate::net::bits::BitBuf;
-use crate::relay::hub::{Part, Played};
+use crate::relay::hub::{Hub, Part, Played};
 
 impl Player<'_> {
     /// Plays the next frame to the clients (without the demo's camera cues when the room has its
@@ -44,28 +45,8 @@ impl Player<'_> {
         let (bits, life) = if want.camera.is_some() { without_cues(&c.dec, &bits, &life) } else { (bits, life) };
         let (bits, life) = if c.dec.players_own() { for_watchers(&bits, &life, c.view) } else { (bits, life) };
         let mut hub = self.relay.hub();
-        if let Some(entities) = c.dec.entities(bits.bytes()) {
-            let base = match entities {
-                Entities::Full => None,
-                Entities::Delta(base) => Some(base),
-            };
-            // Written as a delta from each frame a client acked: it has that one for sure. With
-            // baselines of its own, a score the room adds to, or a relay camera that moved, the
-            // demo's own entities are for no client.
-            let rewritten =
-                c.dec.scene().own_baselines() || c.dec.scene().score_touched() || c.dec.scene().shot_touched();
-            let from = hub.acked().into_iter().filter(|a| rewritten || base.is_some_and(|b| b != *a));
-            let from =
-                from.filter_map(|a| Some((a, with_entities(&bits, &life, &c.dec.scene().entities_from(a)?)))).collect();
-            let stripped = without_entities(&bits, &life);
-            hub.play(Played { tick: c.dec.server_tick(), base, from, bare: stripped, rewritten, entities: true });
-        } else {
-            // No entities: its table changes go before the next frame's. An ack of the last
-            // frame is not an ack of them: the tick after.
-            let (tick, stripped) = (c.dec.server_tick() + 1, without_entities(&bits, &life));
-            let from = std::collections::HashMap::new();
-            hub.play(Played { tick, base: None, from, bare: stripped, rewritten: false, entities: false });
-        }
+        let played = played(&c.dec, &bits, &life, &hub);
+        hub.play(played);
         hub.upstream_stream(&bits, Part::Unreliable, &life);
         hub.upstream_flush();
         self.clock = Some((c.tick() as f64 * f64::from(c.dec.tick_interval()), Instant::now()));
@@ -85,6 +66,29 @@ impl Player<'_> {
             }
         }
     }
+}
+
+/// Frame `bits` of `dec`, with its lifecycle `life`, as the clients in `hub` can take it.
+fn played(dec: &Decoder, bits: &BitBuf, life: &Lifecycle, hub: &Hub) -> Played {
+    let stripped = without_entities(bits, life);
+    let Some(entities) = dec.entities(bits.bytes()) else {
+        // No entities: its table changes go before the next frame's. An ack of the last frame is
+        // not an ack of them: the tick after.
+        let (tick, from) = (dec.server_tick() + 1, HashMap::new());
+        return Played { tick, base: None, from, bare: stripped, rewritten: false, entities: false };
+    };
+    let base = match entities {
+        Entities::Full => None,
+        Entities::Delta(base) => Some(base),
+    };
+    // Written as a delta from each frame a client acked: it has that one for sure. With baselines
+    // of its own, a score the room adds to, or a relay camera that moved, the demo's own entities
+    // are for no client.
+    let scene = dec.scene();
+    let rewritten = scene.own_baselines() || scene.score_touched() || scene.shot_touched();
+    let from = hub.acked().into_iter().filter(|a| rewritten || base.is_some_and(|b| b != *a));
+    let from = from.filter_map(|a| Some((a, with_entities(bits, life, &scene.entities_from(a)?)))).collect();
+    Played { tick: dec.server_tick(), base, from, bare: stripped, rewritten, entities: true }
 }
 
 /// Whether clients that may have no frame older than `floor` can follow a frame whose entities
