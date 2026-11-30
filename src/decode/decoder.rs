@@ -195,12 +195,56 @@ impl Decoder {
         if nbits < TYPE_BITS {
             return life;
         }
-        let nbytes = nbits.div_ceil(8);
-        let mut outer = BitReadStream::new(BitReadBuffer::new(&data[..nbytes], LittleEndian));
-        let Ok(mut stream) = outer.read_bits(nbits) else { return life };
+        let data = &data[..nbits.div_ceil(8)];
+        let Some((mut messages, parsed_spans)) = self.read_messages(data, nbits, &mut life) else { return life };
+        self.place_baselines(&mut life, data, &mut messages, &parsed_spans);
+        // The world applies these after the parser handled the packet: a new class's baseline may
+        // come in the same packet as the entities that need it.
+        let frames = if self.scene.world.is_some() { entity_frames(&messages) } else { Vec::new() };
+        self.scene.tables.note(&messages);
+        let bytes = life.stream.as_ref().map_or(data, BitBuf::bytes);
+        self.note_round(&messages, &parsed_spans, &life.spans, bytes);
+        let mut has_entities = false;
+        for msg in &messages {
+            match msg {
+                Message::SignOnState(s) => life.signon.push(signon(&s.state)),
+                Message::ServerInfo(i) => life.server_info = Some(self.server_info(i)),
+                Message::NetTick(t) => life.tick = Some(u32::from(t.tick) as i32),
+                Message::PacketEntities(pe) => {
+                    has_entities = true;
+                    life.full_update |= pe.delta.is_none();
+                    self.seen_full_update |= pe.delta.is_none();
+                }
+                _ => {}
+            }
+        }
+        self.handle(messages, &frames, &mut life);
+        let x = self.handler.borrow_output();
+        x.announce();
+        let drained = x.drain();
+        let (now, every) = (x.server_tick, snapshot_every(self.snapshot_hz, x.interval()));
+        self.out.extend(drained);
+        life.entities = has_entities && !life.lost_frame;
+        if has_entities && self.snapshots.due(now, every) {
+            let snap = self.extractor().snapshot();
+            self.out.push(Line::Snapshot(snap));
+        }
+        life
+    }
+
+    /// Reads the messages of stream `data`, `nbits` long, putting where each is in `life.spans`,
+    /// and a disconnect or a decode error in `life`. Returns the messages the parser takes, and
+    /// for each the index of its span. None when `data` is shorter than `nbits`.
+    fn read_messages<'a>(
+        &mut self,
+        data: &'a [u8],
+        nbits: usize,
+        life: &mut Lifecycle,
+    ) -> Option<(Vec<Message<'a>>, Vec<usize>)> {
+        let mut outer = BitReadStream::new(BitReadBuffer::new(data, LittleEndian));
+        let mut stream = outer.read_bits(nbits).ok()?;
         let state = self.handler.get_parser_state();
         let mut messages = Vec::new();
-        // For each message parsed, the index of its span in `life.spans`.
         let mut parsed_spans = Vec::new();
         while stream.bits_left() > TYPE_BITS {
             let start = stream.pos();
@@ -247,27 +291,12 @@ impl Decoder {
                 }
             }
         }
-        self.place_baselines(&mut life, &data[..nbytes], &mut messages, &parsed_spans);
-        // The world applies these after the parser handled the packet: a new class's baseline may
-        // come in the same packet as the entities that need it.
-        let frames = if self.scene.world.is_some() { entity_frames(&messages) } else { Vec::new() };
-        self.scene.tables.note(&messages);
-        let bytes = life.stream.as_ref().map_or(&data[..nbytes], BitBuf::bytes);
-        self.note_round(&messages, &parsed_spans, &life.spans, bytes);
-        let mut has_entities = false;
-        for msg in &messages {
-            match msg {
-                Message::SignOnState(s) => life.signon.push(signon(&s.state)),
-                Message::ServerInfo(i) => life.server_info = Some(self.server_info(i)),
-                Message::NetTick(t) => life.tick = Some(u32::from(t.tick) as i32),
-                Message::PacketEntities(pe) => {
-                    has_entities = true;
-                    life.full_update |= pe.delta.is_none();
-                    self.seen_full_update |= pe.delta.is_none();
-                }
-                _ => {}
-            }
-        }
+        Some((messages, parsed_spans))
+    }
+
+    /// Has the parser handle `messages` as one packet, then the world apply `frames`, the entities
+    /// among them. Notes a lost frame in `life`, and tells the world of it.
+    fn handle(&mut self, messages: Vec<Message<'_>>, frames: &[PacketEntitiesMessage], life: &mut Lifecycle) {
         let tick = self.extractor().server_tick;
         let packet =
             Packet::Message(MessagePacket { tick: DemoTick::from(tick), messages, meta: MessagePacketMeta::default() });
@@ -277,27 +306,16 @@ impl Decoder {
         }
         if let Some(w) = &mut self.scene.world {
             let tick = self.handler.borrow_output().server_tick;
-            for pe in &frames {
+            for pe in frames {
                 w.apply(pe, self.handler.get_parser_state(), tick);
             }
         }
-        let x = self.handler.borrow_output();
-        life.lost_frame |= x.take_lost_frame();
+        life.lost_frame |= self.handler.borrow_output().take_lost_frame();
         if life.lost_frame
             && let Some(w) = &mut self.scene.world
         {
             w.lost_frame();
         }
-        x.announce();
-        let drained = x.drain();
-        let (now, every) = (x.server_tick, snapshot_every(self.snapshot_hz, x.interval()));
-        self.out.extend(drained);
-        life.entities = has_entities && !life.lost_frame;
-        if has_entities && self.snapshots.due(now, every) {
-            let snap = self.extractor().snapshot();
-            self.out.push(Line::Snapshot(snap));
-        }
-        life
     }
 
     /// Keeps the last event that decides whether the round's win panel shows (see `Scene::round`).
