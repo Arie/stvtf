@@ -10,6 +10,8 @@ use crate::net::bits::BitBuf;
 #[derive(Debug, Default)]
 pub(super) struct Queue {
     msgs: Vec<BitBuf>,
+    /// The size of `msgs`, in bytes.
+    bytes: usize,
     /// How many left the queue, into a transfer or dropped: the place of the last of them.
     left: u64,
 }
@@ -17,6 +19,7 @@ pub(super) struct Queue {
 impl Queue {
     /// Queues `msg`, and returns its place.
     pub(super) fn push(&mut self, msg: BitBuf) -> u64 {
+        self.bytes += msg.nbits().div_ceil(8);
         self.msgs.push(msg);
         self.place()
     }
@@ -31,10 +34,17 @@ impl Queue {
         self.left
     }
 
+    /// How many bytes of messages wait.
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     /// Takes the first `n` messages out, for a transfer.
     pub(super) fn take(&mut self, n: usize) -> Vec<BitBuf> {
         self.left += n as u64;
-        self.msgs.drain(..n).collect()
+        let taken: Vec<BitBuf> = self.msgs.drain(..n).collect();
+        self.bytes -= taken.iter().map(|m| m.nbits().div_ceil(8)).sum::<usize>();
+        taken
     }
 
     /// Drops every message.
@@ -47,7 +57,7 @@ impl Queue {
     pub(super) fn keep_only(&mut self, msg: &BitBuf) {
         let kept = self.msgs.iter().filter(|m| *m == msg).count();
         self.clear();
-        self.msgs.resize(kept, msg.clone());
+        self.extend(std::iter::repeat_n(msg.clone(), kept));
     }
 }
 
@@ -61,7 +71,9 @@ impl Deref for Queue {
 
 impl Extend<BitBuf> for Queue {
     fn extend<I: IntoIterator<Item = BitBuf>>(&mut self, msgs: I) {
-        self.msgs.extend(msgs);
+        for msg in msgs {
+            self.push(msg);
+        }
     }
 }
 

@@ -240,3 +240,56 @@ fn the_upstream_of_a_relay_is_told_to_stop() {
         assert!(told.load(Ordering::Relaxed));
     });
 }
+
+/// The bench's client, in the game, says it got every packet so far and none of the reliable
+/// data in them.
+fn acks_no_reliable_data(b: &mut Bench, sequence: i32, at: Instant) {
+    let ack = b.client_state().out_seq;
+    let header = OutHeader { sequence, ack, challenge: b.challenge, reliable_state: 0 };
+    let packet = netchan::build_packet(&header, None, Some(&messages::tick(0)));
+    b.hub.datagram(b.addr, &packet, at);
+}
+
+/// A client that goes on sending packets but never acks its reliable data would have it queued
+/// without end: it is dropped once that lasted as long as it may be silent.
+#[test]
+fn a_client_that_never_acks_its_reliable_data_is_dropped() {
+    let mut b = Bench::new("", 1);
+    b.connect();
+    let now = Instant::now();
+    let c = b.client_state();
+    c.gate = None;
+    c.set_phase(Phase::Active, now);
+    c.queue.push(messages::tick(0));
+    let limit = CLIENT_TIMEOUT.as_secs() as u32;
+    let mut dropped_after = None;
+    for s in 0..limit + 3 {
+        let at = now + Duration::from_secs(1) * s;
+        b.hub.service(at);
+        if b.hub.clients.is_empty() {
+            dropped_after = Some(s);
+            break;
+        }
+        acks_no_reliable_data(&mut b, s as i32 + 1, at);
+    }
+    assert!(dropped_after.is_some_and(|s| s >= limit), "dropped after {dropped_after:?} s");
+    assert!(sent_to(&b).iter().any(|m| matches!(m, ClientMsg::Disconnect(_))), "it is told");
+}
+
+/// One that acks a block now and then is not: only what waits for it counts then.
+#[test]
+fn a_client_with_too_much_reliable_data_waiting_is_dropped() {
+    use crate::relay::tuning::MAX_QUEUED;
+    let mut b = Bench::new("", 1);
+    b.connect();
+    let now = Instant::now();
+    let c = b.client_state();
+    c.gate = None;
+    c.set_phase(Phase::Active, now);
+    c.queue.push(BitBuf::from_bytes(vec![0; MAX_QUEUED]));
+    b.hub.service(now);
+    assert_eq!(b.hub.clients.len(), 1);
+    b.client_state().queue.push(messages::tick(0));
+    b.hub.service(now);
+    assert!(b.hub.clients.is_empty());
+}

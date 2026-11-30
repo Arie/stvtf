@@ -34,8 +34,8 @@ connection, so it costs the server no slot. In the library it is `Watch::relay`,
   server, and a shorter request gets no reply. The challenges are derived
   from the address with a secret key, so nothing is stored before a client connects.
 - **Log**: a line each through `tracing` (the CLI writes them to stderr) for a
-  client that connects, gives a wrong password, leaves or times out (how long it was silent, and
-  which phase it was in for how long), by its name and its address less the last part; and, of a
+  client that connects, gives a wrong password, leaves, times out (how long it was silent, and
+  which phase it was in for how long) or is dropped for not taking its reliable data, by its name and its address less the last part; and, of a
   relay playing a demo, for a jump, a pause and playing on, a demo that goes on into another or
   why it does not, a handover, and a demo that cannot be played. `RUST_LOG=stvtf::relay=debug` also traces
   each client's handshake packets, its signon timing, the transfers it is sent, and every 5 s how

@@ -99,8 +99,9 @@ impl Outgoing {
     }
 
     /// Reads the acks of the blocks in flight from a packet header; `state` has a subchannel's
-    /// bit flipped for each block acked (the engine's way).
-    pub(super) fn acked(&mut self, h: &Header, state: &mut u8) {
+    /// bit flipped for each block acked (the engine's way). Whether a block arrived.
+    pub(super) fn acked(&mut self, h: &Header, state: &mut u8) -> bool {
+        let mut arrived = false;
         for (sub, slot) in self.inflight.iter_mut().enumerate() {
             let Some(f) = slot.take_if(|f| h.ack >= f.seq) else { continue };
             let bit = 1 << sub;
@@ -109,8 +110,10 @@ impl Outgoing {
                 self.lost.push((f.start, f.num));
             } else {
                 *state ^= bit;
+                arrived = true;
             }
         }
+        arrived
     }
 
     #[cfg(test)]

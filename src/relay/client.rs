@@ -2,12 +2,12 @@
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::backlog::Backlog;
 use super::queue::Queue;
 use super::transfer::Outgoing;
-use super::tuning::{FULL_UPDATE_GRACE, KEY_WAIT, NOTES_AFTER_ENTERING};
+use super::tuning::{FULL_UPDATE_GRACE, KEY_WAIT, MAX_QUEUED, NOTES_AFTER_ENTERING};
 use super::{ClientMsg, client_messages};
 use crate::net::bits::BitBuf;
 use crate::net::messages::{self, Signon};
@@ -68,6 +68,8 @@ pub(super) struct Client {
     pub(super) notes_entered: Option<Instant>,
     pub(super) notes_reset: Option<Instant>,
     pub(super) outgoing: Option<Outgoing>,
+    /// Since when its packets ack no block of the transfer on its way.
+    pub(super) unacked_since: Option<Instant>,
     pub(super) last_heard: Instant,
     pub(super) last_sent: Instant,
     /// When it was last sent server data.
@@ -123,6 +125,7 @@ impl Client {
             notes_entered: None,
             notes_reset: None,
             outgoing: None,
+            unacked_since: None,
             last_heard: now,
             last_sent: now,
             last_data: now,
@@ -302,7 +305,11 @@ impl Client {
         {
             self.in_reliable_state ^= 1 << sub;
         }
-        self.acked(&pkt.header);
+        if self.acked(&pkt.header) || self.outgoing.is_none() {
+            self.unacked_since = None;
+        } else {
+            self.unacked_since.get_or_insert(now);
+        }
         let mut ready = false;
         for stream in &pkt.streams {
             for m in client_messages(&stream.bits) {
@@ -348,13 +355,24 @@ impl Client {
         self.queue.clear();
     }
 
-    /// Reads the client's acks of our transfer blocks from a packet header.
-    pub(super) fn acked(&mut self, h: &Header) {
-        let Some(o) = &mut self.outgoing else { return };
-        o.acked(h, &mut self.out_reliable_state);
+    /// Reads the client's acks of our transfer blocks from a packet header. Whether a block
+    /// arrived.
+    pub(super) fn acked(&mut self, h: &Header) -> bool {
+        let Some(o) = &mut self.outgoing else { return false };
+        let arrived = o.acked(h, &mut self.out_reliable_state);
         if o.done() {
             self.outgoing = None;
         }
+        arrived
+    }
+
+    /// Whether it does not take its reliable data: its packets acked no block of a transfer for
+    /// `limit`, or more waits for it than [`MAX_QUEUED`].
+    pub(super) fn takes_no_reliable_data(&mut self, limit: Duration, now: Instant) -> bool {
+        if self.outgoing.is_none() {
+            self.unacked_since = None;
+        }
+        self.unacked_since.is_some_and(|t| now.duration_since(t) >= limit) || self.queue.bytes() > MAX_QUEUED
     }
 
     /// Tells the client to reconnect with `reconnect` (`net_SignonState(CONNECTED)`) in place of

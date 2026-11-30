@@ -22,6 +22,10 @@ pub(super) const SIGNON_TIMEOUT: Duration = Duration::from_secs(120);
 /// viewer, who is dropped and retries.
 pub(super) const SIGNON_HOLD: Duration = Duration::from_secs(30);
 
+/// Reliable messages may wait for a client up to this many bytes, many times a signon: one
+/// that takes them too slowly is dropped, as a server drops one whose reliable buffer overflows.
+pub(super) const MAX_QUEUED: usize = 4 << 20;
+
 /// A client hears from us at least this often, so its connection does not time out.
 pub(super) const KEEPALIVE: Duration = Duration::from_millis(100);
 

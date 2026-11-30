@@ -23,6 +23,9 @@ use crate::net::netchan;
 /// Shown in the console of a client dropped for not finishing its signon in time.
 const SLOW_SIGNON: &str = "stv.tf: took too long to load, retry";
 
+/// Shown in the console of a client dropped for not taking its reliable data.
+const NO_ACKS: &str = "stv.tf: lost connection, retry";
+
 /// Everything the upstream and client threads share.
 pub(super) struct Hub {
     pub(super) out: Out,
@@ -604,9 +607,26 @@ impl Hub {
             return;
         }
         let port = self.port;
+        let out = &mut self.out;
         self.clients.retain(|addr, c| {
             let loading = c.phase == Phase::Signon || c.reconnecting;
-            let alive = now.duration_since(c.last_heard) < if loading { SIGNON_TIMEOUT } else { CLIENT_TIMEOUT };
+            let limit = if loading { SIGNON_TIMEOUT } else { CLIENT_TIMEOUT };
+            let alive = now.duration_since(c.last_heard) < limit;
+            if alive && c.takes_no_reliable_data(limit, now) {
+                tracing::info!(
+                    "relay: :{port} {} ({}) does not take its reliable data, {} bytes wait: dropped",
+                    c.name.escape_debug(),
+                    masked_addr(*addr),
+                    c.queue.bytes()
+                );
+                c.queue.clear();
+                c.outgoing = None;
+                let bye = messages::disconnect(NO_ACKS);
+                for _ in 0..2 {
+                    out.send(*addr, c, Some(&bye), Empty::Send, now);
+                }
+                return false;
+            }
             if !alive {
                 tracing::info!(
                     "relay: :{port} {} ({}) timed out, silent for {:.0} s, {:?} for {:.1} s",
