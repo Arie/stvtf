@@ -1,30 +1,66 @@
 use super::*;
+use crate::net::netchan::{self, OutHeader};
 
 /// A game client that loses datagrams, as one over the internet does: it keeps the frames it got
-/// and acks the last, and a delta from a frame it lacks would crash it.
+/// and acks the last, and a delta from a frame it lacks would crash it. It speaks the channel's
+/// protocol: the relay learns what it has from its packets alone.
 struct LossyClient {
     rx: Receiver,
+    seq: i32,
+    reliable_state: u8,
     /// Its own decoder, for when the relay sends entities of its own: the relay's decoder, which
     /// never read those, cannot read their changes.
     own: Option<Cursor>,
     frames: std::collections::BTreeSet<u32>,
     got: usize,
+    /// The id of the split packet its last datagram was a part of.
+    part_of: Option<Vec<u8>>,
     fulls: usize,
     deltas: usize,
+    /// Reliable transfers that came whole.
+    transfers: usize,
 }
 
 impl LossyClient {
-    /// Takes what it was sent since last time, all but every `lose`th packet, and acks the last
-    /// frame it has to `relay`.
+    fn new(b: &Bench, own: Option<Cursor>) -> Self {
+        LossyClient {
+            rx: Receiver::new(Some(b.challenge)),
+            seq: 1,
+            reliable_state: 0,
+            own,
+            frames: std::collections::BTreeSet::default(),
+            got: 0,
+            part_of: None,
+            fulls: 0,
+            deltas: 0,
+            transfers: 0,
+        }
+    }
+
+    /// Takes what it was sent since last time, all but every `lose`th datagram, and sends
+    /// `relay` a packet: its acks of the relay's packets and transfer blocks, and of the last
+    /// frame it has.
     fn take(&mut self, b: &Bench, relay: &Relay, reader: &Cursor, lose: usize) {
         b.client.set_read_timeout(Some(Duration::from_millis(2))).unwrap();
         let mut buf = vec![0u8; crate::net::MAX_DATAGRAM];
         while let Ok(len) = b.client.recv(&mut buf) {
-            // A packet in parts is lost whole.
+            // Every `lose`th packet is lost, one in parts with all its parts.
+            let part_of = (netchan::classify(&buf[..len]) == netchan::Kind::Split).then(|| buf[4..8].to_vec());
+            if part_of.is_none() || part_of != self.part_of {
+                self.got += 1;
+            }
+            self.part_of = part_of;
+            if self.got.is_multiple_of(lose) {
+                continue;
+            }
             let Some(pkt) = self.rx.feed(&buf[..len], Instant::now()) else { continue };
-            self.got += 1;
-            let dropped = self.got.is_multiple_of(lose);
-            for s in pkt.streams.iter().filter(|s| !s.reliable && !dropped) {
+            if pkt.reliable_ok
+                && let Some(sub) = pkt.subchannel
+            {
+                self.reliable_state ^= 1 << sub;
+            }
+            self.transfers += pkt.streams.iter().filter(|s| s.reliable).count();
+            for s in &pkt.streams {
                 let reader = self.own.as_ref().unwrap_or(reader);
                 let Some(tick) = reader.dec.frame_tick(s.bits.bytes()) else { continue };
                 let entities = reader.dec.entities(s.bits.bytes());
@@ -50,14 +86,16 @@ impl LossyClient {
                 self.frames.insert(tick);
             }
         }
-        // Its ack, and all it was sent reliably.
-        for c in relay.hub().clients.values_mut() {
-            if let Some(last) = self.frames.last().filter(|t| c.frames.contains(t)) {
-                c.frames.retain(|t| t >= last);
-                (c.acked, c.keyed) = (Some(*last), None);
-            }
-            c.got_all_reliably();
-        }
+        let tick = self.frames.last().map_or(messages::FULL_UPDATE_TICK, |t| t.cast_signed());
+        let header = OutHeader {
+            sequence: self.seq,
+            ack: self.rx.in_seq,
+            challenge: b.challenge,
+            reliable_state: self.reliable_state,
+        };
+        self.seq += 1;
+        let packet = netchan::build_packet(&header, None, Some(&messages::tick(tick)));
+        relay.hub().datagram(b.addr, &packet, Instant::now());
     }
 }
 
@@ -84,14 +122,8 @@ fn loses_datagrams(camera: Option<&super::super::Camera>) {
         relay.hub().start_playing();
         let mut p = Player::new(&relay);
         p.cur = Some(c);
-        let mut client = LossyClient {
-            rx: Receiver::new(Some(b.challenge)),
-            own: camera.is_some().then(|| Cursor::open_detached(&want.demo).unwrap()),
-            frames: std::collections::BTreeSet::default(),
-            got: 0,
-            fulls: 0,
-            deltas: 0,
-        };
+        let own = camera.is_some().then(|| Cursor::open_detached(&want.demo).unwrap());
+        let mut client = LossyClient::new(&b, own);
         for _ in 0..400 {
             // A full update for one that waits for it, as the player's loop gives it.
             if relay.hub().wants_keyframe() {
@@ -108,6 +140,7 @@ fn loses_datagrams(camera: Option<&super::super::Camera>) {
         }
         assert!(client.deltas > 150, "losing every {lose}th: {} full updates, {} deltas", client.fulls, client.deltas);
         assert!(client.fulls < 40, "not a full update for every loss: {}", client.fulls);
+        assert!(client.transfers > 0, "its reliable data came through, lost blocks sent again");
         let man = p.cur.as_ref().unwrap().dec.scene().cameraman();
         assert_eq!(man.is_some(), camera.is_some());
         if let Some(own) = &client.own {
