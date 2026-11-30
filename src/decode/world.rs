@@ -247,7 +247,7 @@ impl World {
         for e in &pe.entities {
             let index = u32::from(e.entity_index);
             match e.update_type {
-                UpdateType::Enter => match self.entering(pe, e, state) {
+                UpdateType::Enter => match self.new_entity(pe, e, state) {
                     Some(entity) => frame.insert(index, Arc::new(entity)),
                     None => self.broken = true,
                 },
@@ -293,7 +293,7 @@ impl World {
     }
 
     /// Entity `e` of `pe` entering, on its baseline. None when its class has no table.
-    fn entering(&mut self, pe: &PacketEntitiesMessage, e: &PacketEntity, state: &ParserState) -> Option<Entity> {
+    fn new_entity(&mut self, pe: &PacketEntitiesMessage, e: &PacketEntity, state: &ParserState) -> Option<Entity> {
         let table = state.send_tables.get(usize::from(e.server_class))?;
         let dynamic = &state.instance_baselines[usize::from(pe.base_line == BaselineIndex::Second)];
         let mut props = Props::default();
@@ -526,6 +526,33 @@ impl World {
         }
         Some(entities)
     }
+
+    /// [`enter_on_baseline`] with the score a client should see, and with the stream's own player
+    /// placed where their game has them. A player's origin is two props, one sent to their own
+    /// game and one sent to the others. A client reads the second, and their own game is only sent
+    /// the first.
+    fn enter(&self, state: &ParserState, index: u32, e: &Entity) -> Option<PacketEntity> {
+        let mut entering = enter_on_baseline(state, index, e)?;
+        self.show_score(state, e, &mut entering.props, true);
+        if self.player != Some(index) {
+            return Some(entering);
+        }
+        let table = state.send_tables.get(usize::from(e.class))?;
+        for name in ["m_vecOrigin", "m_vecOrigin[2]"] {
+            let own = SendPropIdentifier::new("DT_TFLocalPlayerExclusive", name);
+            let others = SendPropIdentifier::new("DT_TFNonLocalPlayerExclusive", name);
+            let (Some(from), Some(to)) =
+                (super::props::prop_index(table, own), super::props::prop_index(table, others))
+            else {
+                continue;
+            };
+            let Some(at) = e.props.get(from) else { continue };
+            entering.props.retain(|p| p.index != to);
+            entering.props.push(SendProp { index: to, identifier: others, value: at.value.clone() });
+        }
+        entering.props.sort_by_key(|p| p.index);
+        Some(entering)
+    }
 }
 
 /// All clock props of a round timer, for a full update: as they are, or with `hold` (the time
@@ -572,36 +599,8 @@ fn reset_parity(state: &ParserState, e: &Entity) -> Option<Vec<SendProp>> {
     Some(vec![SendProp { index, identifier: id, value: SendPropValue::Integer(0) }])
 }
 
-impl World {
-    /// [`enter`] with the score a client should see, and with the stream's own player placed where
-    /// their game has them. A player's origin is two props, one sent to their own game and one
-    /// sent to the others. A client reads the second, and their own game is only sent the first.
-    fn enter(&self, state: &ParserState, index: u32, e: &Entity) -> Option<PacketEntity> {
-        let mut entering = enter(state, index, e)?;
-        self.show_score(state, e, &mut entering.props, true);
-        if self.player != Some(index) {
-            return Some(entering);
-        }
-        let table = state.send_tables.get(usize::from(e.class))?;
-        for name in ["m_vecOrigin", "m_vecOrigin[2]"] {
-            let own = SendPropIdentifier::new("DT_TFLocalPlayerExclusive", name);
-            let others = SendPropIdentifier::new("DT_TFNonLocalPlayerExclusive", name);
-            let (Some(from), Some(to)) =
-                (super::props::prop_index(table, own), super::props::prop_index(table, others))
-            else {
-                continue;
-            };
-            let Some(at) = e.props.get(from) else { continue };
-            entering.props.retain(|p| p.index != to);
-            entering.props.push(SendProp { index: to, identifier: others, value: at.value.clone() });
-        }
-        entering.props.sort_by_key(|p| p.index);
-        Some(entering)
-    }
-}
-
 /// An entity entering with the props that differ from its class's static baseline.
-fn enter(state: &ParserState, index: u32, e: &Entity) -> Option<PacketEntity> {
+fn enter_on_baseline(state: &ParserState, index: u32, e: &Entity) -> Option<PacketEntity> {
     let table = state.send_tables.get(usize::from(e.class))?;
     let base: BTreeMap<u32, SendProp> =
         state.get_static_baseline(e.class, table).unwrap_or_default().into_iter().map(|p| (p.index, p)).collect();
