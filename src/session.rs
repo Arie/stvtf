@@ -6,7 +6,8 @@
 //! FULL is not pushed: the client promotes itself once world data flows.
 //!
 //! A map change re-runs signon on the same connection; the session keeps its
-//! netchannel state and starts a fresh decoder for the new map.
+//! netchannel state and starts a fresh decoder for the new map, also when the map
+//! changes before FULL was reached.
 //!
 //! The same driver runs live (a socket) and offline (a recorded capture, nothing sent),
 //! so replays and tests exercise exactly the code a live session runs.
@@ -196,6 +197,8 @@ struct Session<'o> {
     /// Set when the server restarts signon on this connection (a map change): the
     /// streams from that point on are replayed into a fresh decoder for the new map.
     remap: Option<Vec<MsgStream>>,
+    /// The map's decoder took a `ServerInfo`: another one is a new map's.
+    informed: bool,
     /// Messages that failed to decode, over every map of the session.
     decode_errors: u64,
     tap: Option<&'o dyn Tap>,
@@ -225,6 +228,7 @@ impl<'o> Session<'o> {
             last_tick_ack: Instant::now(),
             broke: None,
             remap: None,
+            informed: false,
             decode_errors: 0,
             tap: None,
         }
@@ -314,10 +318,7 @@ impl<'o> Session<'o> {
         }
         if self.state >= Signon::Full && state <= Signon::New {
             // The server re-runs signon in place for a new map; a relay keeps its connection.
-            emit(Line::Status(Status::MapChange));
-            self.state = state;
-            self.echoed.clear();
-            self.remap = Some(Vec::new());
+            self.restart_signon(state, emit);
             self.echo(state);
             return;
         }
@@ -328,6 +329,16 @@ impl<'o> Session<'o> {
             }
         }
         self.echo(state);
+    }
+
+    /// Signon starts over at `state` for a new map: the streams from the one being fed on are
+    /// held for a fresh decoder.
+    fn restart_signon(&mut self, state: Signon, emit: &mut dyn FnMut(Line)) {
+        emit(Line::Status(Status::MapChange));
+        self.state = state;
+        self.echoed.clear();
+        self.remap = Some(Vec::new());
+        self.informed = false;
     }
 
     /// The status line for reaching a signon state; states below CONNECTED are never reached
@@ -360,6 +371,16 @@ impl<'o> Session<'o> {
             self.break_with(format!("disconnected by server: {reason}"), fatal);
         }
         if let Some((count, map)) = life.server_info {
+            if self.informed && self.state < Signon::Full {
+                // The map changed before signon was through, so no state told us. The decoder
+                // holds the old map's string tables and entities: this stream is fed again, to
+                // a fresh one, and answered then.
+                self.restart_signon(Signon::Connected, emit);
+                self.server_tick = 0;
+                self.entity_tick = None;
+                return;
+            }
+            self.informed = true;
             if self.spawncount.is_some_and(|c| c != count) {
                 self.echoed.clear();
                 // A new spawncount starts a new map; its tick counter restarts.

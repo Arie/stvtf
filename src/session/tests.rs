@@ -166,10 +166,53 @@ fn a_new_map_restarts_the_tick_count() {
     let info = |count| Lifecycle { server_info: Some((count, "cp_x".into())), ..Lifecycle::default() };
     s.lifecycle(info(1), &mut emit);
     s.lifecycle(frame(500), &mut emit);
+    s.state = Signon::Full;
     s.lifecycle(info(1), &mut emit);
     assert_eq!(s.ack_tick(), 500, "the same map again");
     s.lifecycle(info(2), &mut emit);
     assert_eq!((s.server_tick, s.ack_tick()), (0, messages::FULL_UPDATE_TICK));
+}
+
+/// The map changes while we sign on, so no FULL came yet: the new map's `ServerInfo` and string
+/// tables are not for the decoder that holds the old map's. A changelevel may keep the spawncount.
+#[test]
+fn a_map_change_before_full_starts_a_fresh_decoder() {
+    let opt = Options::default();
+    let mut s = Session::new(None, 0, &opt);
+    let mut lines = Vec::new();
+    let signon = |count, map: &str| Lifecycle {
+        server_info: Some((count, map.into())),
+        signon: vec![Signon::New],
+        ..Lifecycle::default()
+    };
+    s.lifecycle(signon(1, "cp_a"), &mut |l| lines.push(l));
+    s.advance(Signon::PreSpawn, &mut |l| lines.push(l));
+    assert!(s.remap.is_none(), "the first signon is the first decoder's");
+
+    for (count, map) in [(2, "cp_b"), (2, "cp_c")] {
+        s.pending = None;
+        s.lifecycle(signon(count, map), &mut |l| lines.push(l));
+        // `drive` takes these to feed them to the next decoder, from this stream on.
+        assert!(s.remap.take().is_some(), "{map}: its signon is the next decoder's");
+        assert_eq!(s.ack_tick(), messages::FULL_UPDATE_TICK);
+        s.lifecycle(signon(count, map), &mut |l| lines.push(l));
+        assert!(s.remap.is_none(), "{map}: fed to the next decoder, it is no map change");
+        assert_eq!((s.state, s.map.as_deref()), (Signon::New, Some(map)));
+        assert!(s.pending.is_some(), "{map}: its NEW is answered");
+        s.lifecycle(frame(40), &mut |l| lines.push(l));
+    }
+    let status = |s| Line::Status(s);
+    assert_eq!(
+        lines,
+        [
+            status(Status::New),
+            status(Status::Prespawn),
+            status(Status::MapChange),
+            status(Status::New),
+            status(Status::MapChange),
+            status(Status::New)
+        ]
+    );
 }
 
 #[test]
