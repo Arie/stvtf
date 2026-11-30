@@ -7,6 +7,7 @@ use super::Position;
 /// The connection's state (`type: status`, tagged by `state`).
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Status {
     /// Connecting to `server`, as a client of `build`.
     Connecting {

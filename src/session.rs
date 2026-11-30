@@ -82,6 +82,7 @@ struct Pending {
 
 /// Rejections that reconnecting cannot fix.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Fatal {
     /// The `tv_password` is wrong.
     BadPassword,

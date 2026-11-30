@@ -31,7 +31,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 /// How many digits a TF2 build has, generously.
 const BUILD_DIGITS: std::ops::RangeInclusive<usize> = 7..=10;
 
-/// What to watch and how. `Debug` is implemented by hand to keep the password out of logs.
+/// What to watch and how: made with [`Watch::new`], then changed field by field. `Debug` is
+/// implemented by hand to keep the password out of logs.
+#[non_exhaustive]
 pub struct Watch {
     /// The `SourceTV` HOST:PORT.
     pub target: String,

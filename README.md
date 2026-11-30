@@ -80,6 +80,7 @@ The same loop is a library, `stvtf::watch`, which [stvtf-web](../stvtf-web), the
 uses.
 
 - It hands each line to a callback as a `stvtf::Line`: an enum with a variant per line type.
+  New line types get added, so a `match` on it needs a `_` arm.
 - The types (in `stvtf::output`) serialize to exactly the JSON in
   [docs/output.md](docs/output.md) and read it back, so JSON is only written where it leaves the
   program.

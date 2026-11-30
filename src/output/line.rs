@@ -23,6 +23,7 @@ macro_rules! lines {
         #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
         #[expect(missing_docs, reason = "each variant is documented on the type it holds")]
+        #[non_exhaustive]
         pub enum Line {
             Status(Status),
             $($variant($payload),)*
