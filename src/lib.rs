@@ -89,6 +89,17 @@ impl Error {
         })
     }
 
+    /// What this says, then each cause's own words: "cannot write the capture: disk full".
+    pub(crate) fn with_causes(&self) -> String {
+        let mut said = self.to_string();
+        let mut cause = std::error::Error::source(self);
+        while let Some(c) = cause {
+            said = format!("{said}: {c}");
+            cause = c.source();
+        }
+        said
+    }
+
     fn inner(&self) -> impl Iterator<Item = &error::Inner> {
         self.chain().filter_map(|e| match e {
             Error::Internal(InternalError(inner)) => Some(inner),

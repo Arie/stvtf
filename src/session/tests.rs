@@ -177,10 +177,10 @@ fn a_failing_source_ends_the_session_saying_why() {
     let opt = Options::default();
     let mut s = Session::new(None, 0, &opt);
     let mut next = |_: &mut [u8]| Ok(Next::Failed("socket error: gone".to_string()));
-    let outcome =
+    let end =
         drive(&mut s, &crate::builds::tables(crate::builds::CURRENT, None).unwrap(), None, &mut next, &mut |_| {})
             .unwrap();
-    assert!(matches!(outcome.end, End::Broken(b) if b.reason == "socket error: gone" && !b.streamed));
+    assert!(matches!(end, End::Broken(b) if b.reason == "socket error: gone" && !b.streamed));
 }
 
 /// `connect` can return with the first packet of the channel already read, when the accept
@@ -200,8 +200,8 @@ fn a_packet_read_while_connecting_is_decoded_first() {
     let mut rest = datagrams[1..].iter();
     let mut next = |buf: &mut [u8]| Ok(rest.next().map_or(Next::Stop, |d| Next::recorded(d, buf)));
     let mut lines = Vec::new();
-    let outcome = drive(&mut s, &tables, Some(datagrams[0]), &mut next, &mut |l| lines.push(l)).unwrap();
-    finish(&s, &outcome, &mut |l| lines.push(l));
+    let end = drive(&mut s, &tables, Some(datagrams[0]), &mut next, &mut |l| lines.push(l)).unwrap();
+    finish(&s, end.reason(), &mut |l| lines.push(l));
     assert!(lines.len() > 1, "{lines:?}");
     assert_eq!(lines, whole);
 }
@@ -244,4 +244,64 @@ fn a_paced_replay_takes_a_record_timed_before_the_first() {
     replay_paced(0, &records, &tables, &Options::default(), 1.0, &NoTap, &|| false, &stop, &mut |l| lines.push(l))
         .unwrap();
     assert!(matches!(lines.as_slice(), [Line::Status(Status::Disconnected { .. })]), "{lines:?}");
+}
+
+/// A capture that can no longer be written (a full disk) ends the watch, but not without a word
+/// to the server, which would hold the slot for 300 s. Here the capture is a socket whose other
+/// end goes away mid-session.
+#[cfg(unix)]
+#[test]
+fn a_recording_that_fails_still_says_goodbye() {
+    use std::net::UdpSocket;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Instant;
+
+    use crate::capture::Recorder;
+    use crate::net::handshake::{Connection, Wait};
+    use crate::net::receiver::Receiver;
+
+    let challenge = 7;
+    let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+    server.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.connect(server.local_addr().unwrap()).unwrap();
+    let conn = Connection { sock, challenge, pending: None };
+    let (capture, reader) = UnixStream::pair().unwrap();
+    let mut recorder = Recorder::to(std::fs::File::from(OwnedFd::from(capture)));
+    let heard = std::thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        // The client's first packet: the session is on. Then more comes than the recorder buffers.
+        let (_, client) = server.recv_from(&mut buf).unwrap();
+        drop(reader);
+        for _ in 0..20 {
+            server.send_to(&[0xAA; 1000], client).unwrap();
+        }
+        let mut got = Vec::new();
+        while let Ok(n) = server.recv(&mut buf) {
+            got.push(buf[..n].to_vec());
+        }
+        got
+    });
+    let tables = crate::builds::tables(crate::builds::CURRENT, None).unwrap();
+    let stop = AtomicBool::new(false);
+    let wait = Wait { stop: &stop, until: Some(Instant::now() + Duration::from_secs(5)) };
+    let mut lines = Vec::new();
+    let ran = super::run(&conn, &tables, &Options::default(), Some(&mut recorder), wait, None, &mut |l| lines.push(l));
+    assert!(ran.is_err(), "the watch ends: {ran:?}");
+
+    let bye = messages::goodbye();
+    let mut rx = Receiver::new(Some(challenge));
+    let said_goodbye = heard
+        .join()
+        .unwrap()
+        .iter()
+        .filter_map(|d| rx.feed(d, Instant::now()))
+        .any(|p| p.streams.iter().any(|s| s.bits.bytes() == bye.bytes()));
+    assert!(said_goodbye);
+    assert!(
+        matches!(lines.last(), Some(Line::Status(Status::Disconnected { reason, .. })) if reason.contains("capture")),
+        "{lines:?}"
+    );
 }

@@ -116,6 +116,16 @@ pub enum End {
     Stopped,
 }
 
+impl End {
+    /// Why, as the `disconnected` line says it.
+    fn reason(&self) -> String {
+        match self {
+            End::Broken(b) => b.reason.clone(),
+            End::Stopped => "stopped".to_string(),
+        }
+    }
+}
+
 /// Sees the server's traffic as a session decodes it, to pass it on (see `relay`).
 pub(crate) trait Tap {
     /// One message stream and what decoding it found, in the order the server sent them.
@@ -186,6 +196,8 @@ struct Session<'o> {
     /// Set when the server restarts signon on this connection (a map change): the
     /// streams from that point on are replayed into a fresh decoder for the new map.
     remap: Option<Vec<MsgStream>>,
+    /// Messages that failed to decode, over every map of the session.
+    decode_errors: u64,
     tap: Option<&'o dyn Tap>,
 }
 
@@ -213,6 +225,7 @@ impl<'o> Session<'o> {
             last_tick_ack: Instant::now(),
             broke: None,
             remap: None,
+            decode_errors: 0,
             tap: None,
         }
     }
@@ -518,11 +531,6 @@ impl Next {
     }
 }
 
-struct Outcome {
-    end: End,
-    decode_errors: u64,
-}
-
 /// Runs a session over a datagram source until it stops or breaks.
 fn drive(
     s: &mut Session<'_>,
@@ -530,35 +538,34 @@ fn drive(
     first: Option<&[u8]>,
     next: &mut dyn FnMut(&mut [u8]) -> Result<Next>,
     emit: &mut dyn FnMut(Line),
-) -> Result<Outcome> {
-    let mut decode_errors = 0;
+) -> Result<End> {
     let mut first = first;
     let mut buf = vec![0u8; crate::net::MAX_DATAGRAM];
-    let end = loop {
+    loop {
         // One decoder per map; the netchannel state survives map changes.
         let mut dec = Decoder::new(tables, s.opt.snapshot_hz)?;
         let replayed = s.remap.take().is_none_or(|streams| s.replay_streams(streams, &mut dec, emit));
-        let end = if replayed { s.follow(&mut dec, first.take(), next, &mut buf, emit)? } else { None };
-        decode_errors += dec.parse_errors();
-        if let Some(end) = end {
-            break end;
+        let end = if replayed { s.follow(&mut dec, first.take(), next, &mut buf, emit) } else { Ok(None) };
+        s.decode_errors += dec.parse_errors();
+        if let Some(end) = end? {
+            return Ok(end);
         }
-    };
-    Ok(Outcome { end, decode_errors })
+    }
 }
 
-fn finish(s: &Session<'_>, outcome: &Outcome, emit: &mut dyn FnMut(Line)) {
+/// The session's last line: why it ended, and its counts.
+fn finish(s: &Session<'_>, reason: String, emit: &mut dyn FnMut(Line)) {
     emit(Line::Status(Status::Disconnected {
-        reason: match &outcome.end {
-            End::Broken(b) => b.reason.clone(),
-            End::Stopped => "stopped".to_string(),
-        },
-        decode_errors: outcome.decode_errors,
+        reason,
+        decode_errors: s.decode_errors,
         packets: s.rx.counters.packets,
         lost: s.rx.counters.lost,
     }));
 }
 
+/// Runs a session on a connection until it stops or breaks. Whatever ends it, an error of our
+/// own (a capture that cannot be written) included, the server hears a goodbye and the
+/// `disconnected` line goes out.
 pub fn run(
     conn: &Connection,
     tables: &Tables,
@@ -570,42 +577,48 @@ pub fn run(
 ) -> Result<End> {
     let mut s = Session::new(Some(&conn.sock), conn.challenge, opt);
     s.tap = tap;
-    if let Some(r) = recorder.as_deref_mut() {
-        r.session(conn.challenge)?;
-        if let Some(p) = &conn.pending {
-            r.datagram(p)?;
+    let ended = (|| {
+        if let Some(r) = recorder.as_deref_mut() {
+            r.session(conn.challenge)?;
+            if let Some(p) = &conn.pending {
+                r.datagram(p)?;
+            }
         }
-    }
-    conn.sock.set_read_timeout(Some(READ_POLL))?;
-    s.send_reliable(&messages::connected_reply(&opt.name), Some(0));
-    let mut next = |buf: &mut [u8]| -> Result<Next> {
-        if wait.over() {
-            return Ok(Next::Stop);
-        }
-        match conn.sock.recv(buf) {
-            Ok(n) => {
-                if let Some(r) = recorder.as_deref_mut() {
-                    r.datagram(&buf[..n])?;
+        conn.sock.set_read_timeout(Some(READ_POLL))?;
+        s.send_reliable(&messages::connected_reply(&opt.name), Some(0));
+        let mut next = |buf: &mut [u8]| -> Result<Next> {
+            if wait.over() {
+                return Ok(Next::Stop);
+            }
+            match conn.sock.recv(buf) {
+                Ok(n) => {
+                    if let Some(r) = recorder.as_deref_mut() {
+                        r.datagram(&buf[..n])?;
+                    }
+                    Ok(Next::Datagram(n))
                 }
-                Ok(Next::Datagram(n))
+                // Ctrl-C or SIGTERM during a read: the stop is noticed on the next turn. Reported
+                // as a socket error, it would end the session with the wrong reason.
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
+                    Ok(Next::Idle)
+                }
+                // E.g. ConnectionRefused: an ICMP port unreachable, the server is gone.
+                Err(e) => Ok(Next::Failed(format!("socket error: {e}"))),
             }
-            // Ctrl-C or SIGTERM during a read: the stop is noticed on the next turn. Reported as
-            // a socket error, it would end the session with the wrong reason.
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
-                Ok(Next::Idle)
-            }
-            // E.g. ConnectionRefused: an ICMP port unreachable, the server is gone.
-            Err(e) => Ok(Next::Failed(format!("socket error: {e}"))),
-        }
-    };
-    let outcome = drive(&mut s, tables, conn.pending.as_deref(), &mut next, emit)?;
+        };
+        drive(&mut s, tables, conn.pending.as_deref(), &mut next, emit)
+    })();
     // Always say goodbye: if the server already dropped us this is ignored, and if
     // we misjudged a break it frees the SourceTV slot instead of holding it 300 s.
     let bye = messages::goodbye();
     s.send(None, Some(&bye));
     s.send(None, Some(&bye));
-    finish(&s, &outcome, emit);
-    Ok(outcome.end)
+    let reason = match &ended {
+        Ok(end) => end.reason(),
+        Err(e) => e.with_causes(),
+    };
+    finish(&s, reason, emit);
+    ended
 }
 
 mod replay;

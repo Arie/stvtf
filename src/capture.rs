@@ -28,6 +28,9 @@ pub(crate) enum Kind {
     Session = 2,
 }
 
+/// What a failed write of a capture was doing.
+const WRITING: &str = "write the capture";
+
 /// Writes a capture during a live session.
 #[derive(Debug)]
 pub(crate) struct Recorder {
@@ -44,23 +47,29 @@ impl Recorder {
         Ok(Recorder { out, start: Instant::now() })
     }
 
-    fn record(&mut self, kind: Kind, data: &[u8]) -> Result<()> {
+    /// A capture written to `file`, whatever it is.
+    #[cfg(test)]
+    pub(crate) fn to(file: File) -> Self {
+        Recorder { out: BufWriter::new(file), start: Instant::now() }
+    }
+
+    fn record(&mut self, kind: Kind, data: &[u8]) -> std::io::Result<()> {
         let t = u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        // A datagram's length always fits.
+        let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
         self.out.write_all(&t.to_le_bytes())?;
         self.out.write_all(&[kind as u8])?;
-        self.out.write_all(&u32::try_from(data.len())?.to_le_bytes())?;
-        self.out.write_all(data)?;
-        Ok(())
+        self.out.write_all(&len.to_le_bytes())?;
+        self.out.write_all(data)
     }
 
     pub fn session(&mut self, challenge: u32) -> Result<()> {
-        self.record(Kind::Session, &challenge.to_le_bytes())?;
-        self.out.flush()?;
-        Ok(())
+        let written = self.record(Kind::Session, &challenge.to_le_bytes()).and_then(|()| self.out.flush());
+        written.context(WRITING)
     }
 
     pub fn datagram(&mut self, data: &[u8]) -> Result<()> {
-        self.record(Kind::Datagram, data)
+        self.record(Kind::Datagram, data).context(WRITING)
     }
 }
 

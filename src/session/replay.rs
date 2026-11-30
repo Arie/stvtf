@@ -22,8 +22,8 @@ pub fn replay(
     let mut s = Session::new(None, challenge, opt);
     let mut it = datagrams.iter();
     let mut next = |buf: &mut [u8]| -> Result<Next> { Ok(it.next().map_or(Next::Stop, |d| Next::recorded(d, buf))) };
-    let outcome = drive(&mut s, tables, None, &mut next, emit)?;
-    finish(&s, &outcome, emit);
+    let end = drive(&mut s, tables, None, &mut next, emit)?;
+    finish(&s, end.reason(), emit);
     Ok(())
 }
 
@@ -69,7 +69,7 @@ pub(crate) fn replay_paced(
         }
         Ok(Next::recorded(d, buf))
     };
-    let outcome = drive(&mut s, tables, None, &mut next, emit)?;
-    finish(&s, &outcome, emit);
+    let end = drive(&mut s, tables, None, &mut next, emit)?;
+    finish(&s, end.reason(), emit);
     Ok(())
 }
