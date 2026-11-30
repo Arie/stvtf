@@ -10,7 +10,7 @@ use crate::net::bits::BitBuf;
 use crate::net::handshake;
 use crate::net::netchan::{self, FLAG_CHALLENGE, FLAG_RELIABLE, Kind};
 use crate::net::receiver::Receiver;
-use crate::{capture, relay};
+use crate::{capture, decode, demo as dem, relay};
 
 const CHALLENGE: u32 = 7;
 /// In a piece's first byte: the piece goes as it is, not sealed around the rest.
@@ -19,6 +19,21 @@ const RAW: u8 = 1;
 const RELIABLE: u8 = 2;
 /// The header [`sealed`] puts before the body: up to `reliable_state`, then the challenge.
 const SEALED_HEADER: usize = netchan::HEADER_MIN + size_of::<u32>();
+
+/// Leaves a panic in the demo parser (a dependency) to the guards that turn it into an error:
+/// libFuzzer's hook would abort on it. Only a panic elsewhere goes on to that hook.
+pub fn pass_parser_panics() {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let abort = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let file = info.location().map_or("", |l| l.file());
+            if !file.contains("tf-demo-parser") && !file.contains("bitbuffer") {
+                abort(info);
+            }
+        }));
+    });
+}
 
 /// Splits an input into pieces, each led by its length, so that one input can be many packets.
 fn pieces(mut data: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -87,11 +102,55 @@ static TABLES: LazyLock<Tables> =
 
 /// Message streams into a new decoder, as they come out of a channel.
 pub fn decoder(data: &[u8]) {
+    pass_parser_panics();
     let mut decoder =
         Decoder::new(&TABLES, crate::DEFAULT_SNAPSHOT_HZ).expect("internal error: the built-in tables do not decode");
     for piece in pieces(data) {
         let _ = decoder.feed(piece, piece.len() * 8);
     }
+}
+
+/// A demo file: its header and packets, the data tables in them, and the decoder over it all.
+/// What is in a frame is the `decoder` target's.
+pub fn demo(data: &[u8]) {
+    pass_parser_panics();
+    let _ = decode::demo_file(data, crate::DEFAULT_SNAPSHOT_HZ, &mut |_| {});
+    let _ = Tables::from_demo_bytes(data);
+    if let Ok(mut reader) = dem::Reader::new(std::io::Cursor::new(data)) {
+        while let Ok(dem::Next::Packet(_)) = reader.next_packet() {}
+    }
+}
+
+/// A demo packet is a seed of its own up to this size.
+const SMALL_PACKET: usize = 2048;
+/// How many of a demo's first packets are looked at for seeds.
+const SEED_PACKETS: usize = 80;
+
+/// Inputs for [`demo`] from a real demo: its small packets, its start up to the data tables, and
+/// a few of its data tables alone. Each is a demo with the real header; a whole demo is too long
+/// to change a byte at a time.
+pub fn demo_seeds(demo_bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut r =
+        dem::Reader::new(std::io::Cursor::new(demo_bytes)).expect("internal error: the seed demo does not read");
+    let header = &demo_bytes[..dem::HEADER_LEN];
+    let (mut small, mut seeds) = (header.to_vec(), Vec::new());
+    let mut at = dem::HEADER_LEN;
+    for _ in 0..SEED_PACKETS {
+        let Ok(dem::Next::Packet(p)) = r.next_packet() else { break };
+        let end = r.position() as usize;
+        if end - at <= SMALL_PACKET {
+            small.extend_from_slice(&demo_bytes[at..end]);
+            seeds.push([header, &demo_bytes[at..end]].concat());
+        }
+        if matches!(p, dem::Packet::DataTables { .. }) {
+            seeds.push(demo_bytes[..end].to_vec());
+        }
+        at = end;
+    }
+    seeds.push(small);
+    let tables = Tables::from_demo_bytes(demo_bytes).expect("internal error: the seed demo has no data tables");
+    seeds.push([header, &tables.few_as_packet()].concat());
+    seeds
 }
 
 /// Inputs for [`channel`] and [`decoder`] from a real capture: the fuzzer starts from traffic that

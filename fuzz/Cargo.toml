@@ -53,6 +53,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "demo"
+path = "fuzz_targets/demo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "seed"
 path = "seed.rs"
 test = false

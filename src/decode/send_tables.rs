@@ -59,6 +59,27 @@ impl Tables {
         &self.raw
     }
 
+    /// A data tables packet with a few of the tables, those that need no other table: a short
+    /// input for the fuzzer to start from.
+    #[cfg(fuzzing)]
+    pub(crate) fn few_as_packet(&self) -> Vec<u8> {
+        use bitbuffer::BitWrite;
+        let mut few = self.datatables.clone();
+        few.tables.retain(|t| t.props.iter().all(|p| p.table_name.is_none()));
+        few.tables.truncate(8);
+        few.server_classes.retain(|c| few.tables.iter().any(|t| t.name == c.data_table));
+        for (id, class) in few.server_classes.iter_mut().enumerate() {
+            class.id = (id as u16).into();
+        }
+        let mut bytes = Vec::new();
+        let mut stream = bitbuffer::BitWriteStream::new(&mut bytes, LittleEndian);
+        tf_demo_parser::demo::packet::PacketType::DataTables
+            .write(&mut stream)
+            .and_then(|()| few.write(&mut stream))
+            .expect("internal error: data tables that were read do not write");
+        bytes
+    }
+
     /// The `SendTable` CRC of the build, as the server checks it at signon.
     pub fn sendtable_crc(&self) -> u32 {
         self.crc

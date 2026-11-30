@@ -68,13 +68,17 @@ Two need something outside the repository, so they are ignored unless asked for:
 - `src/hostile.rs`: `STVTF_FUZZ_ROUNDS=100` multiplies how much it tries and `STVTF_FUZZ_SEED=N`
   picks other inputs. CI does both weekly.
 - `fuzz/` holds coverage-guided fuzz targets for the same parsers (`channel`, `client_messages`,
-  `decoder`, `out_of_band`, `relay_hub`). CI runs them weekly too and keeps a crash's input as a
-  build artifact. To run one, with nightly Rust and `cargo install cargo-fuzz`:
+  `decoder`, `demo`, `out_of_band`, `relay_hub`). CI runs them weekly too and keeps a crash's
+  input as a build artifact. To run one, with nightly Rust and `cargo install cargo-fuzz`:
 
 ```
 RUSTFLAGS='--cfg fuzzing' cargo +nightly run --manifest-path fuzz/Cargo.toml --bin seed   # the starting inputs
 cargo +nightly fuzz run channel
 ```
+
+The starting inputs go to `fuzz/corpus/`, which is not committed. Those of `demo` are short demos
+made from `tc_hydro.dem` and `pov_koth_viaduct.dem`: the header with one small packet each, the
+start up to the data tables, and a few data tables alone. An input is a whole demo file.
 
 ## Tools
 
