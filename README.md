@@ -14,6 +14,20 @@ live leaves the server.
 | [docs/builds.md](docs/builds.md) | TF2 builds: class tables and the CRC |
 | [docs/development.md](docs/development.md) | code layout, checks and tests |
 
+## Install
+
+stvtf is built from source. You need [Rust](https://rustup.rs) (the current stable version) and
+git:
+
+```
+git clone https://github.com/Arie/stvtf.git
+cd stvtf
+cargo install --locked --path .
+```
+
+That puts `stvtf` in `~/.cargo/bin`, which rustup adds to your `PATH`. To try it without
+installing, run `cargo build --release --locked` and use `target/release/stvtf`.
+
 ## Usage
 
 ```
