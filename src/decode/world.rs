@@ -240,59 +240,17 @@ impl World {
     /// after it handled the frame.
     pub(crate) fn apply(&mut self, pe: &PacketEntitiesMessage, state: &ParserState, tick: u32) {
         self.max_entries = pe.max_entries;
-        let mut frame = match pe.delta {
-            None => {
-                self.broken = false;
-                self.seen_full = true;
-                if self.baselines != Baselines::Own {
-                    self.baselines = if pe.updated_base_line { Baselines::SetByFull } else { Baselines::Static };
-                }
-                Frame::default()
-            }
-            Some(base) => {
-                if let Some((_, f)) = self.kept(u32::from(base)) {
-                    f.clone()
-                } else {
-                    self.broken = true;
-                    self.latest().cloned().unwrap_or_default()
-                }
-            }
-        };
-        let dynamic = &state.instance_baselines[usize::from(pe.base_line == BaselineIndex::Second)];
+        let mut frame = self.base_of(pe);
         if pe.delta.is_some() && (pe.updated_base_line || pe.base_line == BaselineIndex::Second) {
             self.baselines = Baselines::Own;
         }
         for e in &pe.entities {
             let index = u32::from(e.entity_index);
             match e.update_type {
-                UpdateType::Enter => {
-                    let Some(table) = state.send_tables.get(usize::from(e.server_class)) else {
-                        self.broken = true;
-                        continue;
-                    };
-                    let mut props = Props::default();
-                    if pe.delta.is_some()
-                        && dynamic.get(e.entity_index).is_some_and(|b| b.server_class == e.server_class)
-                    {
-                        self.baselines = Baselines::Own;
-                        // The parser keeps such a baseline as only the props sent; a game applies
-                        // it on top of the class's static baseline.
-                        for p in state.get_static_baseline(e.server_class, table).unwrap_or_default() {
-                            props.set(&p);
-                        }
-                    }
-                    if let Ok(base) =
-                        state.get_baseline(pe.base_line, e.entity_index, e.server_class, table, pe.delta.is_some())
-                    {
-                        for p in base.iter() {
-                            props.set(p);
-                        }
-                    }
-                    for p in &e.props {
-                        props.set(p);
-                    }
-                    frame.insert(index, Arc::new(Entity { class: e.server_class, serial: e.serial_number, props }));
-                }
+                UpdateType::Enter => match self.entering(pe, e, state) {
+                    Some(entity) => frame.insert(index, Arc::new(entity)),
+                    None => self.broken = true,
+                },
                 UpdateType::Delta => match frame.get_mut(index) {
                     Some(w) => {
                         let w = Arc::make_mut(w);
@@ -302,9 +260,7 @@ impl World {
                     }
                     None => self.broken = true,
                 },
-                UpdateType::Leave | UpdateType::Delete => {
-                    frame.remove(index);
-                }
+                UpdateType::Leave | UpdateType::Delete => frame.remove(index),
             }
         }
         for r in &pe.removed_entities {
@@ -315,10 +271,56 @@ impl World {
             e.props.iter().any(|p| p.identifier == TEAM_SCORE)
                 && frame.get(u32::from(e.entity_index)).is_some_and(|w| self.score_shown(state, w).is_some())
         });
-        // Drops old frames. A later delta of the stream never builds on a frame older than this
-        // delta's base, but a delta written for a client builds on the frame that client acked, so
-        // frames of the last `KEEP_TICKS` ticks stay too. A full update drops none: a stream that
-        // asked for one can still have deltas from before it.
+        self.keep(pe, tick, frame);
+    }
+
+    /// The frame `pe` builds on: none for a full update. A delta on a frame not kept builds on the
+    /// latest, and the entities are wrong until the next full update.
+    fn base_of(&mut self, pe: &PacketEntitiesMessage) -> Frame {
+        let Some(base) = pe.delta else {
+            self.broken = false;
+            self.seen_full = true;
+            if self.baselines != Baselines::Own {
+                self.baselines = if pe.updated_base_line { Baselines::SetByFull } else { Baselines::Static };
+            }
+            return Frame::default();
+        };
+        if let Some((_, f)) = self.kept(u32::from(base)) {
+            return f.clone();
+        }
+        self.broken = true;
+        self.latest().cloned().unwrap_or_default()
+    }
+
+    /// Entity `e` of `pe` entering, on its baseline. None when its class has no table.
+    fn entering(&mut self, pe: &PacketEntitiesMessage, e: &PacketEntity, state: &ParserState) -> Option<Entity> {
+        let table = state.send_tables.get(usize::from(e.server_class))?;
+        let dynamic = &state.instance_baselines[usize::from(pe.base_line == BaselineIndex::Second)];
+        let mut props = Props::default();
+        if pe.delta.is_some() && dynamic.get(e.entity_index).is_some_and(|b| b.server_class == e.server_class) {
+            self.baselines = Baselines::Own;
+            // The parser keeps such a baseline as only the props sent; a game applies it on top of
+            // the class's static baseline.
+            for p in state.get_static_baseline(e.server_class, table).unwrap_or_default() {
+                props.set(&p);
+            }
+        }
+        if let Ok(base) = state.get_baseline(pe.base_line, e.entity_index, e.server_class, table, pe.delta.is_some()) {
+            for p in base.iter() {
+                props.set(p);
+            }
+        }
+        for p in &e.props {
+            props.set(p);
+        }
+        Some(Entity { class: e.server_class, serial: e.serial_number, props })
+    }
+
+    /// Keeps `frame`, of `tick`, and drops old frames. A later delta of the stream never builds on
+    /// a frame older than `pe`'s base, but a delta written for a client builds on the frame that
+    /// client acked, so frames of the last `KEEP_TICKS` ticks stay too. A full update drops none:
+    /// a stream that asked for one can still have deltas from before it.
+    fn keep(&mut self, pe: &PacketEntitiesMessage, tick: u32, frame: Frame) {
         if let Some(base) = pe.delta {
             let from = u32::from(base).min(tick.saturating_sub(KEEP_TICKS));
             let held = &self.held;
