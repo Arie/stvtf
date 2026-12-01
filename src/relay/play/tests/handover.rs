@@ -144,7 +144,7 @@ fn going_into_a_demo_played_before_starts_from_its_checkpoints() {
                 assert!(t.elapsed() < Duration::from_secs(20), "its checkpoints");
                 std::thread::sleep(Duration::from_millis(5));
             }
-            p.past.push(index);
+            p.indexes.past.push(index);
         }
         want.demo.clone_from(&next);
         assert!(p.goes_on_into(&want.demo));

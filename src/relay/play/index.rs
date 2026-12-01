@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use super::cursor::Cursor;
-use super::tuning::{NOT_A_FRAME, RECENT};
+use super::tuning::{NOT_A_FRAME, PAST_INDEXES, RECENT};
 use crate::Result;
 use crate::decode::{Baselines, Placed};
 use crate::net::bits::BitBuf;
@@ -152,6 +152,46 @@ impl Index {
 
     fn add(&self, c: Checkpoint) {
         lock(&self.marks).push(Arc::new(c));
+    }
+}
+
+/// The checkpoints playback uses: of the demo playing, and of the last few played before it
+/// (going back into one starts from them).
+#[derive(Default)]
+pub(super) struct Indexes {
+    pub(super) playing: Option<Arc<Index>>,
+    pub(super) past: Vec<Arc<Index>>,
+}
+
+impl Indexes {
+    /// Makes the checkpoints of `demo` the ones playback uses; those it used before are kept a
+    /// while.
+    pub(super) fn of(&mut self, demo: &Path) {
+        if self.playing.as_ref().is_some_and(|i| i.path == demo) {
+            return;
+        }
+        if let Some(was) = self.playing.replace(Index::shared(demo)) {
+            self.past.retain(|i| i.path != was.path);
+            self.past.push(was);
+            if self.past.len() > PAST_INDEXES {
+                self.past.remove(0);
+            }
+        }
+    }
+
+    /// The last checkpoint at or before server tick `tick` of the demo playing.
+    pub(super) fn before(&self, tick: i64) -> Option<Arc<Checkpoint>> {
+        self.playing.as_ref().and_then(|i| i.before(tick))
+    }
+
+    /// Those of `demo`, if any were made.
+    pub(super) fn made(&self, demo: &Path) -> Option<&Arc<Index>> {
+        self.past.iter().chain(&self.playing).find(|i| i.path == demo)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.playing = None;
+        self.past.clear();
     }
 }
 

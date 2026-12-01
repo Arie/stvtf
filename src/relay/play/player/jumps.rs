@@ -28,7 +28,7 @@ impl Player<'_> {
         let rewritten = c.dec.scene().tables_rewritten();
         let took = Instant::now();
         // From the last checkpoint before it, or else the start.
-        let mark = self.index.as_ref().and_then(|i| i.before(target));
+        let mark = self.indexes.before(target);
         let mut again = match &mark {
             Some(m) => Cursor::restore(&want.demo, m)?,
             None => Cursor::open_detached(&want.demo)?,
@@ -66,7 +66,7 @@ impl Player<'_> {
         let (from, took) = (c.tick(), Instant::now());
         // From a checkpoint well past where it is, if there is one: the clients get the string
         // table changes passed over with it, those after the ones they had.
-        let mark = self.index.as_ref().and_then(|i| i.before(target)).filter(|m| i64::from(m.tick) > from + jump);
+        let mark = self.indexes.before(target).filter(|m| i64::from(m.tick) > from + jump);
         if let Some(m) = &mark {
             let passed = m.tables();
             self.relay.hub().add_table_changes(passed.get(c.tables.len()..).unwrap_or_default());

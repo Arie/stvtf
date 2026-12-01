@@ -1,13 +1,12 @@
 //! The player: playing demos to the clients where playback wants them, jumping when off.
 
 use std::ops::ControlFlow;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use super::cursor::Cursor;
 use super::extras::Extras;
-use super::index::Index;
+use super::index::Indexes;
 use super::position::Position;
 use super::tuning::{FRAME_WAIT, HAND_OVER_WAIT, IDLE, IDLE_NAP, NAP, NOT_A_FRAME, RETRY};
 use super::{Playback, Want, shot};
@@ -43,10 +42,8 @@ pub(super) struct Player<'r> {
     taken_over: Option<TakenOver>,
     /// A demo that will never open (another TF2 build's, say): not tried again.
     pub(super) given_up: Option<std::path::PathBuf>,
-    /// Checkpoints through the demo playing, made on the side.
-    pub(super) index: Option<Arc<Index>>,
-    /// Those of the demos played before it, the last few: going back into one starts from them.
-    pub(super) past: Vec<Arc<Index>>,
+    /// Checkpoints through the demos played, made on the side.
+    pub(super) indexes: Indexes,
     /// The clients' camera, as the room has it.
     pub(super) shot: shot::Shot,
     /// What the clients are shown besides the demo.
@@ -73,8 +70,7 @@ impl<'r> Player<'r> {
             refused: None,
             taken_over: lock(&relay.taken_over).take(),
             given_up: None,
-            index: None,
-            past: Vec::new(),
+            indexes: Indexes::default(),
             shot: shot::Shot::default(),
             extras: Extras::new(Instant::now()),
             position: Position::default(),
@@ -130,7 +126,8 @@ impl Player<'_> {
                 models: self.extras.models.with(&c.dec),
                 match_laser: self.extras.match_laser.clone(),
                 checkpoint: self
-                    .index
+                    .indexes
+                    .playing
                     .as_ref()
                     .filter(|i| i.path == c.path)
                     .and_then(|i| i.before(c.tick())?.handed().map(Box::new)),
@@ -162,8 +159,7 @@ impl Player<'_> {
         let since = *self.idle.get_or_insert_with(Instant::now);
         if since.elapsed() > IDLE && self.cur.is_some() {
             self.cur = None;
-            self.index = None;
-            self.past.clear();
+            self.indexes.clear();
             self.signed_on = None;
             self.given_up = None;
             hub.start_over();

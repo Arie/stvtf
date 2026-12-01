@@ -85,7 +85,7 @@ fn a_jump_ahead_from_a_checkpoint_gives_the_clients_only_the_table_changes_passe
         assert!(since.elapsed() < Duration::from_secs(60), "the demo has a checkpoint by then");
         std::thread::sleep(Duration::from_millis(50));
     }
-    p.index = Some(index);
+    p.indexes.playing = Some(index);
     want.paused = true;
     let mut go = |p: &mut Player<'_>, tick: i64| {
         want.tick = u32::try_from(tick).unwrap();

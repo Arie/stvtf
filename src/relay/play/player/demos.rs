@@ -12,7 +12,7 @@ use crate::error::bail;
 use crate::relay::handover::{Played, TakenOver};
 use crate::relay::play::cursor::{Cursor, owned};
 use crate::relay::play::index::{Checkpoint, Index};
-use crate::relay::play::tuning::{NAP, NOT_A_FRAME, PAST_INDEXES, RETRY};
+use crate::relay::play::tuning::{NAP, NOT_A_FRAME, RETRY};
 use crate::relay::play::{Playback, Want};
 
 impl Player<'_> {
@@ -59,7 +59,7 @@ impl Player<'_> {
                 self.start_demo(c);
                 self.refused = None;
                 playback.set_problem(None);
-                self.index_of(&want.demo);
+                self.indexes.of(&want.demo);
                 ControlFlow::Continue(())
             }
             Err(e) => {
@@ -73,21 +73,6 @@ impl Player<'_> {
                 playback.set_problem(Some(why));
                 std::thread::sleep(RETRY);
                 ControlFlow::Break(())
-            }
-        }
-    }
-
-    /// Makes the checkpoints of `demo` the ones playback uses; those it used before are kept a
-    /// while.
-    pub(super) fn index_of(&mut self, demo: &std::path::Path) {
-        if self.index.as_ref().is_some_and(|i| i.path == demo) {
-            return;
-        }
-        if let Some(was) = self.index.replace(Index::shared(demo)) {
-            self.past.retain(|i| i.path != was.path);
-            self.past.push(was);
-            if self.past.len() > PAST_INDEXES {
-                self.past.remove(0);
             }
         }
     }
@@ -150,7 +135,7 @@ impl Player<'_> {
         };
         // `next` starts from its last checkpoint before there, if any were made (a demo played
         // before).
-        let made = self.past.iter().chain(&self.index).find(|i| i.path == demo);
+        let made = self.indexes.made(demo);
         if let Some(m) = made.and_then(|i| i.before(at)).filter(|m| i64::from(m.tick) > next.tick())
             && let Ok(there) = Cursor::restore(demo, &m)
         {
@@ -182,7 +167,7 @@ impl Player<'_> {
         tracing::info!(clients = self.relay.clients(), "goes on into {} at {}", demo.display(), next.tick());
         self.start_demo(next);
         self.extras.laser = laser;
-        self.index_of(demo);
+        self.indexes.of(demo);
         self.relay.hub().reshow_panel_with_next_keyframe();
         true
     }
@@ -210,7 +195,7 @@ impl Player<'_> {
             took.elapsed().as_millis()
         );
         self.start_demo(c);
-        self.index = Some(index);
+        self.indexes.playing = Some(index);
         self.extras.laser = played.laser;
         self.extras.models = played.models;
         self.extras.match_laser = played.match_laser;
