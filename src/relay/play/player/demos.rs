@@ -40,10 +40,10 @@ impl Player<'_> {
             match played.filter(|p| p.demo == want.demo).map(|p| self.go_on_from(p)) {
                 Some(Ok(())) => return ControlFlow::Continue(()),
                 Some(Err(e)) => {
-                    tracing::info!("relay: :{} the clients taken over sign on again: {e:#}", self.relay.port());
+                    tracing::info!("the clients taken over sign on again: {e:#}");
                 }
                 None => {
-                    tracing::info!("relay: :{} the clients taken over sign on again: another demo", self.relay.port());
+                    tracing::info!("the clients taken over sign on again: another demo");
                 }
             }
             self.signed_on = Some(want.demo.clone());
@@ -51,7 +51,7 @@ impl Player<'_> {
         // Another demo (a live match's next one), or this again: clients in a game sign on again.
         self.cur = None;
         if let Some(was) = self.signed_on.take() {
-            tracing::debug!("relay: the clients leave {} for {}", was.display(), want.demo.display());
+            tracing::debug!("the clients leave {} for {}", was.display(), want.demo.display());
             self.relay.hub().reconnect_all();
         }
         match Cursor::open(&want.demo, &self.relay.hub) {
@@ -68,7 +68,7 @@ impl Player<'_> {
                     self.given_up = Some(want.demo.clone());
                 }
                 if self.refuses_anew(&want.demo, &why) {
-                    tracing::info!("relay: cannot play {}: {why}", want.demo.display());
+                    tracing::info!("cannot play {}: {why}", want.demo.display());
                 }
                 playback.set_problem(Some(why));
                 std::thread::sleep(RETRY);
@@ -108,7 +108,7 @@ impl Player<'_> {
     /// come. If the clients have the relay's laser, a client coming in later must get it at the
     /// same model index.
     pub(in crate::relay::play) fn goes_on_into(&mut self, demo: &std::path::Path) -> bool {
-        let (laser, port, pose) = (self.laser, self.relay.port(), self.shot.pose);
+        let (laser, pose) = (self.laser, self.shot.pose);
         let Some(c) = self.cur.as_mut().filter(|c| c.started && c.server.is_some()) else { return false };
         let Ok(mut next) = Cursor::open_detached(demo) else { return false };
         while !next.started && next.next_tick().is_some() {
@@ -118,7 +118,7 @@ impl Player<'_> {
         }
         let Some(begins) = next.first.filter(|_| next.server == c.server) else {
             tracing::info!(
-                "relay: :{port} {} is of another map load ({:?}, playing {:?}): a signon",
+                "{} is of another map load ({:?}, playing {:?}): a signon",
                 demo.display(),
                 next.server,
                 c.server
@@ -161,7 +161,7 @@ impl Player<'_> {
         if at < begins || laser_there(&next).is_none() {
             let why =
                 if at < begins { "the one playing ends before it begins" } else { "the laser is elsewhere in it" };
-            tracing::info!("relay: :{port} {} at {begins}, playing at {at}: {why}: a signon", demo.display());
+            tracing::info!("{} at {begins}, playing at {at}: {why}: a signon", demo.display());
             if passed {
                 self.rekey();
             }
@@ -179,13 +179,7 @@ impl Player<'_> {
         });
         self.relay.hub().release_held(Instant::now());
         let Some(next) = opened else { return false };
-        tracing::info!(
-            "relay: :{} goes on into {} at {}, {} clients",
-            self.relay.port(),
-            demo.display(),
-            next.tick(),
-            self.relay.clients()
-        );
+        tracing::info!(clients = self.relay.clients(), "goes on into {} at {}", demo.display(), next.tick());
         self.start_demo(next);
         self.laser = laser;
         self.index_of(demo);
@@ -210,11 +204,10 @@ impl Player<'_> {
             bail!("cannot find a frame of {} at {}", played.demo.display(), played.tick);
         }
         tracing::info!(
-            "relay: :{} goes on at {} after {} ms, {} clients",
-            self.relay.port(),
+            clients = self.relay.clients(),
+            "goes on at {} after {} ms",
             c.tick(),
-            took.elapsed().as_millis(),
-            self.relay.clients()
+            took.elapsed().as_millis()
         );
         self.start_demo(c);
         self.index = Some(index);

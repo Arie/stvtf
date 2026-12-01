@@ -140,7 +140,7 @@ impl Player<'_> {
                 Ok(()) => playback.set_problem(self.problem.clone()),
                 Err(e) => {
                     // The file went or is corrupt: tell why, and open it again in a while.
-                    tracing::info!("relay: playing {}: {e:#}", want.demo.display());
+                    tracing::info!("playing {}: {e:#}", want.demo.display());
                     playback.set_problem(Some(format!("{e:#}")));
                     self.cur = None;
                     std::thread::sleep(RETRY);
@@ -170,7 +170,7 @@ impl Player<'_> {
                     .and_then(|i| i.before(c.tick())?.handed().map(Box::new)),
             });
         let h = self.relay.hub().hand_over(played);
-        tracing::info!("relay: :{} {} clients handed over", self.relay.port(), h.clients());
+        tracing::info!("{} clients handed over", h.clients());
         h
     }
 
@@ -249,11 +249,7 @@ impl Player<'_> {
         {
             self.traced = Some(Instant::now());
             let tick = self.cur.as_ref().map_or(0, Cursor::tick);
-            tracing::debug!(
-                "relay: playing tick {tick}, wanted {target}, paused {}, speed {}",
-                want.paused,
-                want.speed
-            );
+            tracing::debug!("playing tick {tick}, wanted {target}, paused {}, speed {}", want.paused, want.speed);
         }
     }
 
@@ -263,12 +259,7 @@ impl Player<'_> {
             return;
         }
         let what = if want.paused { "paused" } else { "plays on" };
-        tracing::info!(
-            "relay: :{} {what} at {}, {} clients",
-            self.relay.port(),
-            self.cur.as_ref().map_or(0, Cursor::tick),
-            self.relay.clients()
-        );
+        tracing::info!(clients = self.relay.clients(), "{what} at {}", self.cur.as_ref().map_or(0, Cursor::tick));
         self.paused = want.paused;
         let demo_paused = self.cur.as_ref().is_some_and(|c| c.paused);
         self.relay.hub().queue_pause(demo_paused);

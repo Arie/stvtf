@@ -30,8 +30,6 @@ const NO_ACKS: &str = "stv.tf: lost connection, retry";
 /// Everything the upstream and client threads share.
 pub(super) struct Hub {
     pub(super) out: Out,
-    /// The port it listens on: log lines name the relay by it.
-    port: u16,
     pub(super) admission: Admission,
     pub(super) clients: HashMap<SocketAddr, Client>,
     pub(super) backlog: Backlog,
@@ -104,7 +102,7 @@ impl Played {
         let overdue = c.key_overdue(now);
         if overdue || c.keyed.is_none() {
             tracing::debug!(
-                "relay: {} cannot take frame {} from {:?}: a full update",
+                "{} cannot take frame {} from {:?}: a full update",
                 c.name.escape_debug(),
                 self.tick,
                 c.acked
@@ -141,7 +139,6 @@ impl Mode {
 impl Hub {
     pub(super) fn new(sock: UdpSocket, config: &RelayConfig) -> Self {
         Hub {
-            port: sock.local_addr().map_or(0, |a| a.port()),
             out: Out { sock, split_group: 0 },
             admission: Admission::new(config),
             clients: HashMap::new(),
@@ -267,7 +264,7 @@ impl Hub {
             return;
         }
         self.backlog.add_table_change(msg, &mut self.clients, Delivery::InDatagrams { queue });
-        tracing::debug!("relay: a string table change of {} bits from a datagram into the backlog", msg.nbits());
+        tracing::debug!(bits = msg.nbits(), "a string table change from a datagram into the backlog");
     }
 
     /// A stream skipped by a jump: only its string table changes are used. Every client needs
@@ -343,7 +340,7 @@ impl Hub {
         let mut reliable: Option<(Arc<BitBuf>, Vec<Arc<BitBuf>>)> = None;
         for (addr, c) in &mut self.clients {
             if c.takes_full_update(&self.backlog) {
-                tracing::debug!("relay: {addr} gets a keyframe of {} bits", key.nbits());
+                tracing::debug!(%addr, bits = key.nbits(), "gets a keyframe");
                 c.set_phase(Phase::Active, now);
                 c.queue.push(pause.clone());
                 c.queue.extend(again.iter().cloned());
@@ -354,7 +351,7 @@ impl Hub {
                 c.key_place = None;
                 if c.keys_lost > 0 {
                     // The last was lost: this one reliably.
-                    tracing::debug!("relay: {addr} gets it reliably");
+                    tracing::debug!(%addr, "gets it reliably");
                     let (key, since) = reliable
                         .get_or_insert_with(|| (Arc::new(key.clone()), since.iter().cloned().map(Arc::new).collect()));
                     c.key_place = Some(c.queue.push(key.clone()));
@@ -407,7 +404,7 @@ impl Hub {
     pub(super) fn rekey_unacked(&mut self, now: Instant) {
         for c in self.clients.values_mut().filter(|c| c.phase == Phase::Active) {
             if c.key_overdue(now) {
-                tracing::debug!("relay: {} did not ack its full update: another, reliably", c.name.escape_debug());
+                tracing::debug!("{} did not ack its full update: another, reliably", c.name.escape_debug());
                 c.keys_lost += 1;
                 c.set_phase(Phase::WaitingFull, now);
             }
@@ -508,7 +505,7 @@ impl Hub {
         let frame = self.frame.take();
         for (addr, c) in &mut self.clients {
             if full && c.takes_full_update(&self.backlog) {
-                tracing::debug!("relay: {addr} gets a full update of {} bits", tail.as_ref().map_or(0, BitBuf::nbits));
+                tracing::debug!(%addr, bits = tail.as_ref().map_or(0, BitBuf::nbits), "gets a full update");
                 c.set_phase(Phase::Active, now);
                 c.enter_notes(&self.notes, now);
             }
@@ -545,8 +542,9 @@ impl Hub {
             && c.through_backlog(&self.backlog)
         {
             tracing::debug!(
-                "relay: {addr} gets entities from the {} datagrams kept since the last full update",
-                frames.len()
+                %addr,
+                datagrams = frames.len(),
+                "gets entities from the datagrams kept since the last full update"
             );
             c.set_phase(Phase::Active, now);
             c.enter_notes(&self.notes, now);
@@ -554,7 +552,7 @@ impl Hub {
                 self.out.send(addr, c, Some(t), Empty::Skip, now);
             }
         } else {
-            tracing::debug!("relay: {addr} waits for a full update");
+            tracing::debug!(%addr, "waits for a full update");
             c.set_phase(Phase::WaitingFull, now);
         }
     }
@@ -571,13 +569,7 @@ impl Hub {
         let Some(pkt) = c.rx.feed(data, now) else { return };
         let ready = c.read_packet(from, &pkt, now);
         if let Some(reason) = &c.gone {
-            tracing::info!(
-                "relay: :{} {} ({}) left: {}",
-                self.port,
-                c.name.escape_debug(),
-                masked_addr(from),
-                reason.escape_debug()
-            );
+            tracing::info!("{} ({}) left: {}", c.name.escape_debug(), masked_addr(from), reason.escape_debug());
             self.clients.remove(&from);
             return;
         }
@@ -598,12 +590,13 @@ impl Hub {
 
     fn connectionless(&mut self, from: SocketAddr, data: &[u8], now: Instant) {
         tracing::debug!(
-            "relay: {from} out of band {:?} ({} bytes): {:?}",
+            addr = %from,
+            bytes = data.len(),
+            "out of band {:?}: {:?}",
             data.get(4).map(|&b| char::from(b)),
-            data.len(),
             String::from_utf8_lossy(&data[5.min(data.len())..data.len().min(40)])
         );
-        let Some(reply) = self.admission.reply(from, data, &mut self.clients, self.port, now) else { return };
+        let Some(reply) = self.admission.reply(from, data, &mut self.clients, now) else { return };
         let _ = self.out.sock.send_to(&reply, from);
     }
 
@@ -612,7 +605,6 @@ impl Hub {
         if self.silent {
             return;
         }
-        let port = self.port;
         let out = &mut self.out;
         self.clients.retain(|addr, c| {
             let loading = c.phase == Phase::Signon || c.reconnecting;
@@ -620,7 +612,7 @@ impl Hub {
             let alive = now.duration_since(c.last_heard) < limit;
             if alive && c.takes_no_reliable_data(limit, now) {
                 tracing::info!(
-                    "relay: :{port} {} ({}) does not take its reliable data, {} bytes wait: dropped",
+                    "{} ({}) does not take its reliable data, {} bytes wait: dropped",
                     c.name.escape_debug(),
                     masked_addr(*addr),
                     c.queue.bytes()
@@ -635,7 +627,7 @@ impl Hub {
             }
             if !alive {
                 tracing::info!(
-                    "relay: :{port} {} ({}) timed out, silent for {:.0} s, {:?} for {:.1} s",
+                    "{} ({}) timed out, silent for {:.0} s, {:?} for {:.1} s",
                     c.name.escape_debug(),
                     masked_addr(*addr),
                     now.duration_since(c.last_heard).as_secs_f32(),
@@ -661,7 +653,8 @@ impl Hub {
             self.traced = now;
             for (addr, c) in &mut self.clients {
                 tracing::debug!(
-                    "relay: {addr} {:?}: sent {} packets with server data, {} without",
+                    %addr,
+                    "{:?}: sent {} packets with server data, {} without",
                     c.phase,
                     std::mem::take(&mut c.sent_with_tail),
                     std::mem::take(&mut c.sent_bare)
@@ -695,17 +688,12 @@ impl Hub {
         }
         self.signon_held = None;
         let bye = messages::disconnect(SLOW_SIGNON);
-        let port = self.port;
         let out = &mut self.out;
         self.clients.retain(|addr, c| {
             if !c.mid_signon() {
                 return true;
             }
-            tracing::info!(
-                "relay: :{port} {} ({}) still in its signon: dropped",
-                c.name.escape_debug(),
-                masked_addr(*addr)
-            );
+            tracing::info!("{} ({}) still in its signon: dropped", c.name.escape_debug(), masked_addr(*addr));
             // Only the goodbye: the rest of the signon is of no use to it.
             c.queue.clear();
             c.outgoing = None;

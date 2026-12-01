@@ -94,7 +94,7 @@ pub(super) fn side_by_side<T>(clients: impl FnOnce(&AtomicBool) + Send, upstream
 /// A relay: a socket clients connect to, fed by one upstream session.
 pub struct Relay {
     pub(super) sock: UdpSocket,
-    /// The port clients connect to: log lines name the relay by it.
+    /// The port clients connect to: its log span names the relay by it.
     pub(super) port: u16,
     pub(super) hub: Mutex<Hub>,
     /// Clients were taken over (see [`Relay::take_over`]), and where their playback was: the
@@ -126,10 +126,6 @@ impl Relay {
     /// The address clients connect to.
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.sock.local_addr()
-    }
-
-    pub(crate) fn port(&self) -> u16 {
-        self.port
     }
 
     /// How many clients are in.
@@ -195,9 +191,11 @@ impl Relay {
     }
 
     /// Serves clients on another thread while `upstream` runs. `upstream` stops at the flag it
-    /// is given: set at `stop`, and when the clients' thread panicked.
+    /// is given: set at `stop`, and when the clients' thread panicked. Both log in a span that
+    /// names the relay by its port.
     pub(super) fn serving<T>(&self, stop: &AtomicBool, upstream: impl FnOnce(&AtomicBool) -> T) -> T {
-        side_by_side(|done| self.serve_clients(stop, done), upstream)
+        let span = tracing::info_span!("relay", port = self.port);
+        side_by_side(|done| span.in_scope(|| self.serve_clients(stop, done)), |done| span.in_scope(|| upstream(done)))
     }
 
     pub(super) fn serve_clients(&self, stop: &AtomicBool, done: &AtomicBool) {

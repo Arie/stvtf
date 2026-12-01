@@ -18,12 +18,7 @@ impl Player<'_> {
     /// are set back first.
     pub(super) fn jump_back(&mut self, want: &Want, target: i64) -> Result<()> {
         let Some(c) = &self.cur else { return Ok(()) };
-        tracing::info!(
-            "relay: :{} jump back from {} to {target}, {} clients",
-            self.relay.port(),
-            c.tick(),
-            self.relay.clients()
-        );
+        tracing::info!(clients = self.relay.clients(), "jump back from {} to {target}", c.tick());
         // A spectator's panel: not for one watching as the player.
         if !c.dec.players_own() {
             self.relay.hub().reshow_panel_with_next_keyframe();
@@ -41,19 +36,16 @@ impl Player<'_> {
         self.shoot_in(&mut again);
         // The clients had the string table changes up to there.
         self.dry = skim(&mut again, None, target).1;
-        tracing::debug!("relay: decoded back to {target} in {} ms", took.elapsed().as_millis());
+        tracing::debug!("decoded back to {target} in {} ms", took.elapsed().as_millis());
         if again.dec.scene().tables_rewritten() < rewritten {
             // The clients' tables are set back to these, or failing that, they sign on again.
             // The stream's changes after here are sent again when playback comes to them.
             let later = owned(c.tables.get(again.tables.len()..).unwrap_or_default());
             if let Some(msgs) = again.dec.scene().set_tables_back(&c.dec) {
-                tracing::debug!("relay: string tables set back with {} messages", msgs.len());
+                tracing::debug!("string tables set back with {} messages", msgs.len());
                 self.relay.hub().set_tables_back(&later, &msgs);
             } else {
-                tracing::info!(
-                    "relay: :{} the string tables changed since: the clients sign on again",
-                    self.relay.port()
-                );
+                tracing::info!("the string tables changed since: the clients sign on again");
                 self.cur = None;
                 self.dry = false;
                 return Ok(());
@@ -84,11 +76,10 @@ impl Player<'_> {
         let (decoded, dry) = skim(c, Some(&self.relay.hub), target);
         let decoded = decoded + usize::from(mark.is_some());
         tracing::info!(
-            "relay: :{} jump ahead from {from} to {} in {} ms, {} clients",
-            self.relay.port(),
+            clients = self.relay.clients(),
+            "jump ahead from {from} to {} in {} ms",
             c.tick(),
-            took.elapsed().as_millis(),
-            self.relay.clients()
+            took.elapsed().as_millis()
         );
         self.dry = dry;
         if decoded > 0 {

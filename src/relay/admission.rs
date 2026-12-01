@@ -39,13 +39,12 @@ impl Admission {
     }
 
     /// The reply to connectionless packet `data` from `from`, if it gets one; a client let in
-    /// joins `clients`. `port` says which relay it is in the log.
+    /// joins `clients`.
     pub(super) fn reply(
         &mut self,
         from: SocketAddr,
         data: &[u8],
         clients: &mut HashMap<SocketAddr, Client>,
-        port: u16,
         now: Instant,
     ) -> Option<Vec<u8>> {
         let expected = self.challenge(from);
@@ -67,16 +66,12 @@ impl Admission {
                         &format!("This relay speaks protocol {}", handshake::PROTOCOL_VERSION),
                     )
                 } else if !self.password.is_empty() && password != self.password {
-                    tracing::info!(
-                        "relay: :{port} {} ({}) gave a wrong password",
-                        name.escape_debug(),
-                        masked_addr(from)
-                    );
+                    tracing::info!("{} ({}) gave a wrong password", name.escape_debug(), masked_addr(from));
                     handshake::build_reject(nonce, "#GameUI_ServerRejectBadPassword")
                 } else if clients.len() >= self.slots && !clients.contains_key(&from) {
                     handshake::build_reject(nonce, "#GameUI_ServerRejectServerFull")
                 } else {
-                    tracing::info!("relay: :{port} {} ({}) connected", name.escape_debug(), masked_addr(from));
+                    tracing::info!("{} ({}) connected", name.escape_debug(), masked_addr(from));
                     clients.insert(from, Client::new(name, challenge, nonce, now));
                     self.seen_client = true;
                     handshake::build_accept(nonce)

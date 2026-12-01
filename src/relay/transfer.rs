@@ -67,7 +67,7 @@ impl Outgoing {
             }
         }
         let frags = data.len().div_ceil(FRAGMENT_SIZE);
-        tracing::debug!("relay: transfer of {} bytes ({:?} uncompressed), {frags} fragments", data.len(), uncompressed);
+        tracing::debug!(bytes = data.len(), ?uncompressed, frags, "a transfer");
         Outgoing { data, after, uncompressed, frags, next: 0, inflight: Default::default(), lost: Vec::new() }
     }
 

@@ -25,7 +25,7 @@ impl Player<'_> {
         let floor = if c.dec.scene().own_baselines() { None } else { self.floor };
         if !follows(floor, base) {
             tracing::debug!(
-                "relay: a frame the clients cannot follow, from {base:?}, they have from {:?}: a full update instead",
+                "a frame the clients cannot follow, from {base:?}, they have from {:?}: a full update instead",
                 self.floor
             );
             // Only its string table changes reach them; its sounds, events and temp entities do

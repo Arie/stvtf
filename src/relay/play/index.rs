@@ -128,10 +128,13 @@ impl Index {
         });
         let weak = Arc::downgrade(&index);
         let path = path.to_owned();
+        // In the span of the relay that started it, if one did.
+        let span = tracing::Span::current();
         std::thread::spawn(move || {
+            let _span = span.entered();
             after_the_rest();
             if let Err(e) = index_demo(&path, &weak, EVERY) {
-                tracing::debug!("relay: indexing {}: {e:#}", path.display());
+                tracing::debug!("indexing {}: {e:#}", path.display());
             }
             // Nothing more comes, whether it ended or could not be read.
             if let Some(index) = weak.upgrade() {

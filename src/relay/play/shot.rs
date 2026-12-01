@@ -171,7 +171,7 @@ impl Player<'_> {
         };
         let sent = msg.is_some();
         if let Some(msg) = msg {
-            tracing::debug!("relay: camera {cue:?}");
+            tracing::debug!("camera {cue:?}");
             let mut hub = self.relay.hub();
             if matches!(cue, Cue::Man(_)) {
                 // Two frames of interpolation, so one lost frame does not show.
