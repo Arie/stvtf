@@ -5,13 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use super::beams::Kept;
 use super::cursor::Cursor;
+use super::extras::Extras;
 use super::index::Index;
 use super::tuning::{FRAME_WAIT, HAND_OVER_WAIT, IDLE, IDLE_NAP, NAP, NOT_A_FRAME, RETRY};
-use super::{Playback, Want, light, names, notes, shot, voice};
+use super::{Playback, Want, shot};
 use crate::Result;
-use crate::decode::ModelsSent;
 use crate::relay::handover::{Played, TakenOver};
 use crate::relay::{Handover, Relay};
 use crate::sync::lock;
@@ -49,26 +48,10 @@ pub(super) struct Player<'r> {
     pub(super) past: Vec<Arc<Index>>,
     /// The clients' camera, as the room has it.
     pub(super) shot: shot::Shot,
-    /// The kept beams shown: when each was last sent, and how many may be sent now.
-    pub(super) kept: Kept,
-    /// The notes the clients were given.
-    pub(super) shown_notes: notes::Shown,
-    pub(super) shown_names: names::Shown,
-    /// The next frame number of each speaker's voice, and the slots voices have.
-    pub(super) voice_seq: voice::Sequences,
-    /// The light the clients were given.
-    pub(super) shown_light: light::Shown,
-    /// The model index at which the clients were given the laser that beams are drawn with, if
-    /// they were: they have it there until the next signon.
-    pub(super) laser: Option<u16>,
-    /// What the clients' `modelprecache` has had since their signon.
-    pub(super) models: ModelsSent,
-    /// A demo whose match loads its own laser after the start: the relay's is not loaded for it.
-    pub(super) match_laser: Option<std::path::PathBuf>,
+    /// What the clients are shown besides the demo.
+    pub(super) extras: Extras,
     /// The clients' clock (seconds) at an instant.
     pub(super) clock: Option<(f64, Instant)>,
-    /// Their clock when their last beam runs out.
-    pub(super) beams_until: f64,
     /// Every client waits for a full update.
     pub(super) rekeyed: bool,
     /// The oldest frame the clients in the game may still have: a game client drops those older
@@ -99,16 +82,8 @@ impl<'r> Player<'r> {
             index: None,
             past: Vec::new(),
             shot: shot::Shot::default(),
-            kept: Kept::new(Instant::now()),
-            shown_notes: notes::Shown::default(),
-            shown_names: names::Shown::default(),
-            voice_seq: voice::Sequences::default(),
-            shown_light: light::Shown::default(),
-            laser: None,
-            models: ModelsSent::default(),
-            match_laser: None,
+            extras: Extras::new(Instant::now()),
             clock: None,
-            beams_until: 0.0,
             rekeyed: false,
             floor: None,
             flushing: None,
@@ -160,9 +135,9 @@ impl Player<'_> {
             self.cur.as_ref().filter(|c| c.started && self.signed_on.as_ref() == Some(&c.path)).map(|c| Played {
                 demo: c.path.clone(),
                 tick: c.tick(),
-                laser: self.laser,
-                models: self.models.with(&c.dec),
-                match_laser: self.match_laser.clone(),
+                laser: self.extras.laser,
+                models: self.extras.models.with(&c.dec),
+                match_laser: self.extras.match_laser.clone(),
                 checkpoint: self
                     .index
                     .as_ref()
@@ -174,14 +149,9 @@ impl Player<'_> {
         h
     }
 
-    /// What the room shows besides the demo: kept beams, notes, voice and light.
-    fn show_extras(&mut self, playback: &Playback) {
-        self.show_kept(playback);
-        self.show_notes(&playback.notes());
-        self.send_voice(&playback.take_voice());
-        self.show_light(playback.light());
-        let (version, names) = playback.names();
-        self.show_names(version, &names);
+    /// What the room shows besides the demo: kept beams, notes, voice, light and names.
+    pub(super) fn show_extras(&mut self, playback: &Playback) {
+        self.extras.show(self.cur.as_ref(), &mut self.relay.hub(), playback, self.rekeyed, self.clock);
         // The room adds something else to the score: the clients keep the old one until a full
         // update.
         if self.cur.as_mut().is_some_and(|c| c.dec.scene_mut().set_score_add(playback.score())) {

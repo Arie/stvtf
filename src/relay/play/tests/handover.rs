@@ -100,11 +100,11 @@ fn a_demo_of_the_same_map_load_goes_on_with_no_signon() {
     let laser = p.cur.as_ref().unwrap().dec.writer().beam_model(None, ModelsSent::default()).unwrap();
     let again = dir.join("again.dem");
     std::fs::copy(crate::testing::fixture("pl_upward.dem"), &again).unwrap();
-    p.laser = Some(laser.index + 1);
+    p.extras.laser = Some(laser.index + 1);
     assert!(!p.goes_on_into(&again), "the laser elsewhere");
-    p.laser = Some(laser.index);
+    p.extras.laser = Some(laser.index);
     assert!(p.goes_on_into(&again));
-    assert_eq!(p.laser, Some(laser.index));
+    assert_eq!(p.extras.laser, Some(laser.index));
     assert!(relay.hub().backlog.has_table_change(&laser.load.unwrap()), "for those to come");
     // Another map: not the same load.
     assert!(!p.goes_on_into(&crate::testing::fixture("pass_stadium.dem")));

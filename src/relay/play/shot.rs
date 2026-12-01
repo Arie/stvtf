@@ -114,7 +114,7 @@ impl Player<'_> {
             self.shot.settled = None;
             None
         };
-        c.dec.scene_mut().keep_from_shot(&self.voice_seq.spares());
+        c.dec.scene_mut().keep_from_shot(&self.extras.voice.spares());
         c.dec.scene_mut().set_shot(pose);
         // No frame is coming (paused, or the demo ended): put it in the frames already sent.
         let still = want.paused || (c.ended && c.next_tick().is_none());

@@ -13,7 +13,7 @@ fn the_match_loading_the_laser_after_the_relays_signs_the_clients_on_again() {
     let tick = c.dec.server_tick();
     let (relay, c, want) = relay_playing(&mut b, c, tick);
     let mut p = Player::new(&relay);
-    p.laser = Some(ours);
+    p.extras.laser = Some(ours);
     p.cur = Some(c);
     p.step(&want).unwrap();
     assert!(p.cur.is_some(), "the match has not loaded it yet");
@@ -40,8 +40,8 @@ fn the_relays_laser_is_loaded_once_per_demo_whose_match_loads_its_own() {
     playback.keep_beams(vec![beam]);
     let mut p = Player::new(&relay);
     p.start_demo(c);
-    p.show_kept(&playback);
-    assert_eq!(p.laser, None, "nobody in the game");
+    p.show_extras(&playback);
+    assert_eq!(p.extras.laser, None, "nobody in the game");
     let in_game = |relay: &Relay, phase| {
         for c in relay.hub().clients.values_mut() {
             c.set_phase(phase, Instant::now());
@@ -49,19 +49,19 @@ fn the_relays_laser_is_loaded_once_per_demo_whose_match_loads_its_own() {
     };
     in_game(&relay, Phase::Active);
     p.rekeyed = true;
-    p.show_kept(&playback);
-    assert_eq!(p.laser, None, "a full update pending");
+    p.show_extras(&playback);
+    assert_eq!(p.extras.laser, None, "a full update pending");
     p.rekeyed = false;
-    p.show_kept(&playback);
-    assert_eq!(p.laser, Some(ours), "in the game");
+    p.show_extras(&playback);
+    assert_eq!(p.extras.laser, Some(ours), "in the game");
     // The match loads its own: a new signon, after which the relay's is not loaded again.
     p.cur.as_mut().unwrap().dec.feed(load.bytes(), load.nbits());
     p.step(&want).unwrap();
     assert!(p.cur.is_none(), "a new signon");
     p.start_demo(upward_until(four_frames_kept));
-    p.kept.clear();
-    p.show_kept(&playback);
-    assert_eq!(p.laser, None, "not again");
+    p.extras.kept.clear();
+    p.show_extras(&playback);
+    assert_eq!(p.extras.laser, None, "not again");
 }
 
 /// Far ahead, back, and ahead again from a checkpoint: the clients' string tables are the demo's

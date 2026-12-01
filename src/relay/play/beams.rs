@@ -3,13 +3,16 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use super::Beam;
+use super::cursor::Cursor;
+use super::extras::Extras;
 use super::playback::Versioned;
 use super::player::Player;
 use super::tuning::{FLUSH, KEPT_BURST, KEPT_EVERY, KEPT_RATE, NAP, SET_BACK};
-use super::{Beam, Playback};
 use crate::decode::BeamModel;
 use crate::net::bits::BitBuf;
 use crate::net::messages;
+use crate::relay::hub::Hub;
 
 /// The kept beams shown: the version of them last seen, when each was last sent, and how many
 /// may be sent now (refilled at [`KEPT_RATE`]).
@@ -94,29 +97,42 @@ impl Player<'_> {
         }
         let Some((at, since)) = self.clock.filter(|_| self.rekeyed) else { return false };
         let now = at + since.elapsed().as_secs_f64();
-        let Some(ahead) = past_beams(now, key as f64 * f64::from(interval), self.beams_until, interval) else {
+        let Some(ahead) = past_beams(now, key as f64 * f64::from(interval), self.extras.beams_until, interval) else {
             return false;
         };
         tracing::debug!("the clients' clock put ahead to {ahead}, past the beams they see");
         self.relay.hub().send_to_waiting(&messages::tick(ahead));
         self.flushing = Some(Instant::now() + FLUSH);
-        self.beams_until = 0.0;
-        self.kept.clear();
-        self.shown_light.again();
+        self.extras.beams_until = 0.0;
+        self.extras.kept.clear();
+        self.extras.light.again();
         true
     }
 
-    /// Beams shown now last `life` seconds.
-    fn shown_for(&mut self, life: f32) {
-        if let Some((at, since)) = self.clock {
+    /// Whether the match loaded the laser after the clients were given the relay's: every model
+    /// the match loads after it is one index off for them, so they sign on again (the demo is
+    /// opened afresh), and from then on the match's own laser is used.
+    pub(super) fn restart_if_laser_loaded_twice(&mut self) -> bool {
+        if !self.cur.as_ref().is_some_and(|c| c.dec.writer().laser_loaded_twice(self.extras.laser)) {
+            return false;
+        }
+        tracing::info!("the match loaded the laser too: the clients sign on again");
+        self.extras.match_laser = self.cur.take().map(|c| c.path);
+        true
+    }
+}
+
+impl Extras {
+    /// Beams shown now last `life` seconds, on the clients' `clock`.
+    fn shown_for(&mut self, life: f32, clock: Option<(f64, Instant)>) {
+        if let Some((at, since)) = clock {
             self.beams_until = self.beams_until.max(at + since.elapsed().as_secs_f64() + f64::from(life));
         }
     }
 
     /// `beams` as messages, drawn with the laser model: the clients are given it first if they
     /// have not been, through the backlog, so those to come get it too.
-    fn beam_messages(&mut self, beams: &[Beam]) -> Option<Vec<BitBuf>> {
-        let c = self.cur.as_ref().filter(|c| c.started)?;
+    fn beam_messages(&mut self, c: &Cursor, hub: &mut Hub, beams: &[Beam]) -> Option<Vec<BitBuf>> {
         self.models = self.models.with(&c.dec);
         let mut model = c.dec.writer().beam_model(self.laser, self.models)?;
         if model.load.is_some() && self.match_laser.as_ref() == Some(&c.path) {
@@ -125,51 +141,46 @@ impl Player<'_> {
             model = BeamModel { index: c.dec.writer().beam_sprite()?, load: None };
         }
         if let Some(msg) = &model.load {
-            self.relay.hub().add_table_change_once(msg);
+            hub.add_table_change_once(msg);
             self.laser = Some(model.index);
         }
         c.dec.writer().beams(beams, model.index)
     }
 
-    /// Whether the match loaded the laser after the clients were given the relay's: every model
-    /// the match loads after it is one index off for them, so they sign on again (the demo is
-    /// opened afresh), and from then on the match's own laser is used.
-    pub(super) fn restart_if_laser_loaded_twice(&mut self) -> bool {
-        if !self.cur.as_ref().is_some_and(|c| c.dec.writer().laser_loaded_twice(self.laser)) {
-            return false;
-        }
-        tracing::info!("the match loaded the laser too: the clients sign on again");
-        self.match_laser = self.cur.take().map(|c| c.path);
-        true
-    }
-
     /// Shows each kept beam again as it runs out, for [`KEPT_EVERY`], new ones at once: at most
     /// [`KEPT_RATE`] a second, in bursts of [`KEPT_BURST`], so they never crowd out the frames
-    /// (a client that misses one cannot follow the next).
-    pub(super) fn show_kept(&mut self, playback: &Playback) {
-        let Versioned { version, items: beams } = playback.beams();
+    /// (a client that misses one cannot follow the next). Not while the clients wait for a full
+    /// update (`rekeyed`); their clock is `clock`.
+    pub(super) fn show_kept(
+        &mut self,
+        cur: Option<&Cursor>,
+        hub: &mut Hub,
+        beams: &Versioned<Beam>,
+        rekeyed: bool,
+        clock: Option<(f64, Instant)>,
+    ) {
+        let Versioned { version, items: beams } = beams;
         // Only once a client is in the game where playback is: at a demo's start, before it skims
         // to the wanted moment, a laser loaded would take a slot the match uses later.
-        if self.cur.as_ref().is_none_or(|c| !c.started) || self.rekeyed || !self.relay.hub().any_in_game() {
+        let Some(c) = cur.filter(|c| c.started) else { return };
+        if rekeyed || !hub.any_in_game() {
             return;
         }
         let now = Instant::now();
-        self.kept.follow(version, &beams);
+        self.kept.follow(*version, beams);
         self.kept.refill(now);
         let life = KEPT_EVERY.as_secs_f32();
-        let show = self.kept.due(&beams, now, life);
+        let show = self.kept.due(beams, now, life);
         if show.is_empty() {
             return;
         }
         // Shown only when there is a sprite to draw them with: else they are due again at once.
-        if let Some(msgs) = self.beam_messages(&show) {
+        if let Some(msgs) = self.beam_messages(c, hub, &show) {
             self.kept.mark_sent(&show, now);
-            let mut hub = self.relay.hub();
             for m in &msgs {
                 hub.send_to_active(m);
             }
-            drop(hub);
-            self.shown_for(life);
+            self.shown_for(life, clock);
         }
     }
 }

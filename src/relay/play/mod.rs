@@ -20,6 +20,7 @@
 mod beams;
 pub(crate) mod bench;
 mod cursor;
+mod extras;
 mod follow;
 mod index;
 mod light;

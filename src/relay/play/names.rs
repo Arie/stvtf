@@ -10,9 +10,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::player::Player;
+use super::cursor::Cursor;
+use super::extras::Extras;
 use crate::net::bits::BitBuf;
 use crate::net::messages::set_convar;
+use crate::relay::hub::Hub;
 
 /// The names the clients in the game see in place of the game's: players' by `SteamID`
 /// (`[U:1:N]`), teams' by side (`red`, `blue`).
@@ -44,18 +46,18 @@ pub(super) struct Shown {
     tried: Option<Instant>,
 }
 
-impl Player<'_> {
+impl Extras {
     /// Gives the clients the room's names when they changed, when a player named joined and when
     /// the demo told them a name again; those no longer named get the game's own name back.
-    pub(super) fn show_names(&mut self, version: u64, names: &Arc<Names>) {
-        let s = &self.shown_names;
+    pub(super) fn show_names(&mut self, cur: Option<&Cursor>, hub: &mut Hub, version: u64, names: &Arc<Names>) {
+        let s = &self.names;
         if names.players.is_empty() && names.teams.is_empty() && s.msgs.is_empty() && s.names.players.is_empty() {
             return;
         }
         if s.version == Some(version) && s.tried.is_some_and(|t| t.elapsed() < CHECK) {
             return;
         }
-        let Some(c) = self.cur.as_ref().filter(|c| c.started) else { return };
+        let Some(c) = cur.filter(|c| c.started) else { return };
         let given: BTreeMap<String, Option<String>> =
             names.players.iter().map(|(id, n)| (id.clone(), Some(n.clone()))).collect();
         let mut msgs: Vec<BitBuf> = c.dec.scene().named(&given).into_iter().collect();
@@ -72,13 +74,11 @@ impl Player<'_> {
         }
         let rewritten = c.dec.scene().tables_rewritten();
         let again = rewritten != s.rewritten;
-        let mut hub = self.relay.hub();
         for m in once.iter().chain(msgs.iter().filter(|m| again || !s.msgs.contains(m))) {
             hub.queue_to_active(m);
         }
-        hub.set_notes(self.shown_notes.bubbles().chain(&msgs).cloned().collect());
-        drop(hub);
-        self.shown_names =
+        hub.set_notes(self.notes.bubbles().chain(&msgs).cloned().collect());
+        self.names =
             Shown { version: Some(version), names: names.clone(), msgs, rewritten, tried: Some(Instant::now()) };
     }
 }

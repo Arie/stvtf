@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::player::Player;
+use super::cursor::Cursor;
+use super::extras::Extras;
+use crate::relay::hub::Hub;
 
 /// A light the clients in the game keep seeing, until replaced.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -40,12 +42,12 @@ impl Shown {
     }
 }
 
-impl Player<'_> {
+impl Extras {
     /// Gives the clients the room's `light`: at once and reliably when it changed (put out, when
     /// there is none now), again every [`EVERY`] while there is one.
-    pub(super) fn show_light(&mut self, light: Option<Light>) {
-        let Some(c) = self.cur.as_ref().filter(|c| c.started) else { return };
-        let s = &mut self.shown_light;
+    pub(super) fn show_light(&mut self, cur: Option<&Cursor>, hub: &mut Hub, light: Option<Light>) {
+        let Some(c) = cur.filter(|c| c.started) else { return };
+        let s = &mut self.light;
         let changed = light != s.light;
         if !changed && (light.is_none() || s.at.is_some_and(|at| at.elapsed() < EVERY)) {
             return;
@@ -55,7 +57,6 @@ impl Player<'_> {
             None => c.dec.writer().no_light(),
         };
         let Some(msg) = msg else { return };
-        let mut hub = self.relay.hub();
         if changed {
             hub.queue_to_active(&msg);
         } else {

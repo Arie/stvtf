@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::cursor::Cursor;
+use super::extras::Extras;
 use super::playback::Versioned;
-use super::player::Player;
 use crate::decode::Decoder;
 use crate::net::bits::BitBuf;
+use crate::relay::hub::Hub;
 
 /// A note the clients in the game keep seeing, until replaced.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -66,24 +68,23 @@ impl Shown {
     }
 }
 
-impl Player<'_> {
+impl Extras {
     /// Gives the clients the room's notes when they changed, and those on players as their player
     /// comes and goes, dies and respawns: new and changed ones shown (an id is used again after a
     /// clear), gone ones hidden, all of them again after full updates and HUD resets.
-    pub(super) fn show_notes(&mut self, notes: &Versioned<Note>) {
+    pub(super) fn show_notes(&mut self, cur: Option<&Cursor>, hub: &mut Hub, notes: &Versioned<Note>) {
         let (version, notes) = (notes.version, &notes.items);
-        self.relay.hub().send_due_notes(Instant::now());
-        let s = &mut self.shown_notes;
+        hub.send_due_notes(Instant::now());
+        let s = &mut self.notes;
         let check = s.follows && s.tried.is_none_or(|t| t.elapsed() >= CHECK);
         if s.version == Some(version) && !check {
             return;
         }
-        let Some(c) = self.cur.as_ref().filter(|c| c.started) else { return };
+        let Some(c) = cur.filter(|c| c.started) else { return };
         let follows = notes.iter().any(|n| n.player.is_some());
         let living = if follows { c.dec.living_players() } else { Vec::new() };
         let bubbles: Vec<(u32, BitBuf)> =
             notes.iter().filter_map(|n| Some((n.id, bubble(&c.dec, &living, n)?))).collect();
-        let mut hub = self.relay.hub();
         for m in gone(&s.bubbles, &bubbles).filter_map(|id| c.dec.writer().hide_annotation(id)) {
             hub.queue_to_active(&m);
         }
@@ -91,7 +92,7 @@ impl Player<'_> {
         for m in fresh(&s.bubbles, &bubbles) {
             hub.queue_to_active(m);
         }
-        hub.set_notes(bubbles.iter().map(|(_, m)| m).chain(&self.shown_names.msgs).cloned().collect());
+        hub.set_notes(bubbles.iter().map(|(_, m)| m).chain(&self.names.msgs).cloned().collect());
         *s = Shown { version: Some(version), bubbles, follows, tried: Some(Instant::now()) };
     }
 }
@@ -149,7 +150,7 @@ mod tests {
     #[test]
     fn a_note_on_a_dead_player_is_no_bubble_until_they_respawn() {
         use crate::output::Team;
-        let dead = |c: &super::super::cursor::Cursor| {
+        let dead = |c: &Cursor| {
             let players = c.dec.extractor().snapshot().players;
             players.iter().find(|p| !p.alive && matches!(p.team, Team::Red | Team::Blue)).map(|p| p.id.0)
         };

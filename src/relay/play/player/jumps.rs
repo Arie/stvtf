@@ -24,7 +24,7 @@ impl Player<'_> {
             self.relay.hub().reshow_panel_with_next_keyframe();
         }
         // The clients keep the models loaded since.
-        self.models = self.models.with(&c.dec);
+        self.extras.models = self.extras.models.with(&c.dec);
         let rewritten = c.dec.scene().tables_rewritten();
         let took = Instant::now();
         // From the last checkpoint before it, or else the start.

@@ -13,7 +13,7 @@ use crate::relay::handover::{Played, TakenOver};
 use crate::relay::play::cursor::{Cursor, owned};
 use crate::relay::play::index::{Checkpoint, Index};
 use crate::relay::play::tuning::{NAP, NOT_A_FRAME, PAST_INDEXES, RETRY};
-use crate::relay::play::{Playback, Want, light, names, notes};
+use crate::relay::play::{Playback, Want};
 
 impl Player<'_> {
     /// Opens the demo `want` names unless it is playing, once no signon is held. Breaks while one
@@ -108,7 +108,7 @@ impl Player<'_> {
     /// come. If the clients have the relay's laser, a client coming in later must get it at the
     /// same model index.
     pub(in crate::relay::play) fn goes_on_into(&mut self, demo: &std::path::Path) -> bool {
-        let (laser, pose) = (self.laser, self.shot.pose);
+        let (laser, pose) = (self.extras.laser, self.shot.pose);
         let Some(c) = self.cur.as_mut().filter(|c| c.started && c.server.is_some()) else { return false };
         let Ok(mut next) = Cursor::open_detached(demo) else { return false };
         while !next.started && next.next_tick().is_some() {
@@ -181,7 +181,7 @@ impl Player<'_> {
         let Some(next) = opened else { return false };
         tracing::info!(clients = self.relay.clients(), "goes on into {} at {}", demo.display(), next.tick());
         self.start_demo(next);
-        self.laser = laser;
+        self.extras.laser = laser;
         self.index_of(demo);
         self.relay.hub().reshow_panel_with_next_keyframe();
         true
@@ -211,27 +211,19 @@ impl Player<'_> {
         );
         self.start_demo(c);
         self.index = Some(index);
-        self.laser = played.laser;
-        self.models = played.models;
-        self.match_laser = played.match_laser;
+        self.extras.laser = played.laser;
+        self.extras.models = played.models;
+        self.extras.match_laser = played.match_laser;
         self.relay.hub().reshow_panel_with_next_keyframe();
         Ok(())
     }
 
     /// Plays `c`, just opened: the clients sign on to its tables, which lack the relay's laser.
     pub(in crate::relay::play) fn start_demo(&mut self, c: Cursor) {
-        if self.match_laser.as_ref().is_some_and(|p| *p != c.path) {
-            self.match_laser = None;
-        }
+        self.extras.start(&c.path);
         self.signed_on = Some(c.path.clone());
         self.cur = Some(c);
-        self.laser = None;
-        self.models = ModelsSent::default();
         self.floor = None;
-        self.shown_notes = notes::Shown::default();
-        self.shown_names = names::Shown::default();
-        self.shown_light = light::Shown::default();
         self.clock = None;
-        self.beams_until = 0.0;
     }
 }

@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::player::Player;
+use super::cursor::Cursor;
+use super::extras::Extras;
+use crate::relay::hub::Hub;
 
 /// The most voice waiting to be sent; past it the oldest goes.
 pub(super) const MAX_QUEUED: usize = 512;
@@ -120,24 +122,23 @@ impl Sequences {
     }
 }
 
-impl Player<'_> {
+impl Extras {
     /// Sends `voice` to the clients in the game, unreliably, as the game sends voice; a speaker
     /// not in the match (yet, or any more) is passed over.
-    pub(super) fn send_voice(&mut self, voice: &[VoiceIn]) {
-        let Some(c) = self.cur.as_ref().filter(|c| c.started) else { return };
-        let mut hub = self.relay.hub();
+    pub(super) fn send_voice(&mut self, cur: Option<&Cursor>, hub: &mut Hub, voice: &[VoiceIn]) {
+        let Some(c) = cur.filter(|c| c.started) else { return };
         let now = Instant::now();
         for v in voice {
             let (spare, slot) = match v.user {
                 Some(user) => (None, Slot::Player(user)),
-                None => match self.voice_seq.claim_spare(&v.steamid, &c.dec.scene().spare_slots(), now) {
+                None => match self.voice.claim_spare(&v.steamid, &c.dec.scene().spare_slots(), now) {
                     Some(slot) => (Some(slot), Slot::Spare(slot)),
-                    None if self.voice_seq.claim_sourcetv(&v.steamid, now) => (None, Slot::SourceTv),
+                    None if self.voice.claim_sourcetv(&v.steamid, now) => (None, Slot::SourceTv),
                     None => continue,
                 },
             };
             // Numbered from where the speaker's last left off; kept only for one who was sent.
-            let mut seq = self.voice_seq.next.get(&slot).copied().unwrap_or(0);
+            let mut seq = self.voice.next.get(&slot).copied().unwrap_or(0);
             let mut sent = false;
             for part in crate::decode::voice_runs(&v.frames) {
                 if let Some(m) = c.dec.writer().voice_message(v.user, spare, &v.steamid, v.rate, part, &mut seq) {
@@ -147,11 +148,11 @@ impl Player<'_> {
             }
             if sent {
                 let who = Talking { last: now, user: v.user, spare, steamid: v.steamid.clone(), rate: v.rate };
-                self.voice_seq.record(slot, seq, who);
+                self.voice.record(slot, seq, who);
             }
         }
         // As the game ends a voice: without it a client's decoder is left mid-speech.
-        for t in self.voice_seq.take_stopped(now) {
+        for t in self.voice.take_stopped(now) {
             if let Some(m) = c.dec.writer().voice_end(t.user, t.spare, &t.steamid, t.rate) {
                 hub.send_to_active(&m);
             }
