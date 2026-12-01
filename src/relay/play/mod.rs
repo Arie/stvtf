@@ -18,6 +18,7 @@
 //!   [`Playback::problem`], and it tries again.
 
 mod beams;
+pub(crate) mod bench;
 mod cursor;
 mod follow;
 mod index;

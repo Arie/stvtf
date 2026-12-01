@@ -38,11 +38,6 @@ impl Decoder {
         Some(self.scene.world.as_ref()?.full_update(self.handler.get_parser_state(), Some(at), None)?.1)
     }
 
-    /// Frame `to` as a delta from frame `from`, if both are kept.
-    pub(crate) fn delta_for_tests(&self, from: u32, to: u32) -> Option<BitBuf> {
-        self.scene.world.as_ref()?.delta(self.handler.get_parser_state(), from, to)
-    }
-
     /// Every entity as the world has it.
     pub(crate) fn world_dump(&self) -> std::collections::BTreeMap<u32, super::world::Dumped> {
         self.scene.world.as_ref().map_or_default(super::world::World::dump)

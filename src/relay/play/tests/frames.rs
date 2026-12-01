@@ -158,7 +158,7 @@ fn a_full_update_in_the_demo_then_a_delta_from_before_it_reach_a_client_it_can_f
     let Some(Packet::Message { tick: demo_tick, .. }) = copy.peek().cloned() else { panic!("a frame next") };
     copy.decode().unwrap();
     let (n1, full) = copy.dec.scene().keyframe(None).unwrap();
-    let from_e = copy.dec.delta_for_tests(e, n1).unwrap();
+    let from_e = copy.dec.delta(e, n1).unwrap();
     c.peek();
     c.next = Some(Packet::Message { tick: demo_tick, data: full.bytes().to_vec() });
 
@@ -198,7 +198,7 @@ fn the_frames_after_a_keyframe_build_only_on_frames_a_client_still_has() {
         }
     };
     let [k0, k1, k2, k3] = kept[..] else { unreachable!() };
-    let d = |from, to| (to, c.dec.delta_for_tests(from, to).unwrap());
+    let d = |from, to| (to, c.dec.delta(from, to).unwrap());
     let recent = [d(k0, k1), d(k1, k2), d(k0, k3)];
     let key = c.dec.keyframe_at_for_tests(k0).unwrap();
     let mut frames = std::collections::BTreeSet::new();

@@ -145,6 +145,11 @@ impl Decoder {
         })
     }
 
+    /// `net_Tick(to)` and frame `to` as a delta from frame `from`, if both are kept.
+    pub(crate) fn delta(&self, from: u32, to: u32) -> Option<BitBuf> {
+        self.scene.world.as_ref()?.delta(self.handler.get_parser_state(), from, to)
+    }
+
     /// The entities in message stream `data`, if any: in full, or as a delta from which frame.
     /// Changes no decoder state.
     pub(crate) fn entities(&self, data: &[u8]) -> Option<Entities> {

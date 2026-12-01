@@ -69,7 +69,7 @@ impl Player<'_> {
 }
 
 /// Frame `bits` of `dec`, with its lifecycle `life`, as the clients in `hub` can take it.
-fn played(dec: &Decoder, bits: &BitBuf, life: &Lifecycle, hub: &Hub) -> Played {
+pub(super) fn played(dec: &Decoder, bits: &BitBuf, life: &Lifecycle, hub: &Hub) -> Played {
     let stripped = without_entities(bits, life);
     let Some(entities) = dec.entities(bits.bytes()) else {
         // No entities: its table changes go before the next frame's. An ack of the last frame is

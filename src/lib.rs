@@ -15,6 +15,9 @@ pub mod output;
 pub mod relay;
 pub mod watch;
 
+#[doc(hidden)]
+pub mod bench;
+
 mod error;
 mod net;
 mod session;

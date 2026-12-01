@@ -43,6 +43,7 @@ mod tuning;
 pub(crate) use self::addr::masked_addr;
 pub(crate) use self::client_msg::{ClientMsg, client_messages};
 pub use self::handover::Handover;
+pub(crate) use self::play::bench;
 pub use self::play::{Beam, Camera, Light, Names, Note, Path, Playback, Step, VoiceIn, Want, Warm};
 pub use self::serve::{DEFAULT_SLOTS, MAX_SLOTS, Relay, RelayConfig, random_password};
 

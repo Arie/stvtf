@@ -194,7 +194,7 @@ fn a_score_counted_otherwise_reaches_a_client_in_full_updates_and_as_the_game_ch
         // The frame of a round won: written for the client, as a delta from the frame before.
         let life = if whole.scene().score_touched() {
             written += 1;
-            let delta = whole.delta_for_tests(before, whole.server_tick()).expect("the frame written anew");
+            let delta = whole.delta(before, whole.server_tick()).expect("the frame written anew");
             late.feed(delta.bytes(), delta.nbits())
         } else {
             late.feed(f, f.len() * 8)

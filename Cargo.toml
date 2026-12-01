@@ -25,6 +25,7 @@ thiserror = "2"
 rustix = { version = "1", features = ["process", "thread"] }
 
 [dev-dependencies]
+divan = "0.1.21"
 flate2 = "1"
 tempfile = "3"
 
@@ -75,3 +76,7 @@ test = true
 [[example]]
 name = "add_build"
 test = true
+
+[[bench]]
+name = "hot_paths"
+harness = false
