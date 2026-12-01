@@ -79,6 +79,8 @@ pub struct Relay {
     bits: BitBuf,
     life: Lifecycle,
     addrs: Vec<SocketAddr>,
+    /// A full update of the last frame decoded, by its tick.
+    key: Option<(u32, BitBuf)>,
 }
 
 impl Relay {
@@ -128,7 +130,8 @@ impl Relay {
             client.acked = Some(acked);
             hub.clients.insert(*addr, client);
         }
-        let mut r = Relay { hub, c, bits, life, addrs };
+        let key = c.dec.scene().keyframe(None);
+        let mut r = Relay { hub, c, bits, life, addrs, key };
         r.play();
         assert!(r.hub.clients.values().all(|c| c.phase == Phase::Active), "the frame taken by every client");
         r
@@ -142,13 +145,27 @@ impl Relay {
         self.hub.upstream_flush();
     }
 
+    /// A full update to every client, each of which lost the last: it goes reliably.
+    pub fn keyframe(&mut self) {
+        let now = Instant::now();
+        for c in self.hub.clients.values_mut() {
+            c.set_phase(Phase::WaitingFull, now);
+            c.keys_lost = 1;
+            c.queue.clear();
+            c.outgoing = None;
+        }
+        let (tick, key) = self.key.as_ref().expect("a full update");
+        self.hub.send_keyframe(*tick, key, &[], false);
+        debug_assert!(self.hub.clients.values().all(|c| c.key_place.is_some()), "sent reliably");
+    }
+
     /// A hub with the signon of `path` in its backlog, for `clients` to sign on to.
     pub fn signon(path: &std::path::Path, clients: usize) -> Self {
         let hub = Mutex::new(Self::hub());
         let mut c = Cursor::open(path, &hub).expect("a demo to bench on");
         let (bits, life) = decode_frame(&mut c);
         let hub = hub.into_inner().expect("an unpoisoned hub");
-        Relay { hub, c, bits, life, addrs: (0..clients).map(Self::addr).collect() }
+        Relay { hub, c, bits, life, addrs: (0..clients).map(Self::addr).collect(), key: None }
     }
 
     /// The clients connect anew and each says it is connected, so that it is sent the backlog up

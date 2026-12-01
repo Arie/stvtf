@@ -118,6 +118,13 @@ mod relay {
         bencher.bench_local(|| r.play());
     }
 
+    /// A full update to clients that lost the last one, so it goes reliably.
+    #[divan::bench(args = [1, 8, 32])]
+    fn keyframe(bencher: Bencher<'_, '_>, clients: usize) {
+        let mut r = Relay::playing(&upward(), clients, false);
+        bencher.bench_local(|| r.keyframe());
+    }
+
     /// Clients connecting: each one's datagram that starts its signon, which queues it the
     /// backlog and sends the first of it.
     #[divan::bench(args = [1, 8, 32])]
