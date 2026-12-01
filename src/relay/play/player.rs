@@ -229,10 +229,11 @@ impl Player<'_> {
         tracing::info!(clients = self.relay.clients(), "{what} at {}", self.cur.as_ref().map_or(0, Cursor::tick));
         self.paused = want.paused;
         let demo_paused = self.cur.as_ref().is_some_and(|c| c.paused);
-        self.relay.hub().queue_pause(demo_paused);
+        let mut hub = self.relay.hub();
+        hub.queue_pause(demo_paused);
         // A full update with the round timers held, or as they are going on: one that needs no
         // frame a client may lack (one just in has only its own full update).
-        self.rekey();
+        self.position.rekey(&mut hub);
     }
 
     /// A keyframe for the clients waiting for one: of the frame the next one builds on. Breaks

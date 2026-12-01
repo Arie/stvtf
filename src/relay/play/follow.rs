@@ -30,10 +30,12 @@ impl Player<'_> {
             );
             // Only its string table changes reach them; its sounds, events and temp entities do
             // not.
-            if let Some((bits, life)) = c.decode() {
-                self.relay.hub().skim(&bits, &life);
+            let decoded = c.decode();
+            let mut hub = self.relay.hub();
+            if let Some((bits, life)) = decoded {
+                hub.skim(&bits, &life);
             }
-            self.rekey();
+            self.position.rekey(&mut hub);
             return;
         }
         if let Some(Entities::Delta(b)) = base {
