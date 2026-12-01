@@ -434,16 +434,28 @@ pub(super) fn replace_messages(
 
 /// `msg` as a message stream that holds only it, with its type `svc` first.
 pub(super) fn encode_message(svc: u32, msg: &impl Encode, state: &ParserState) -> Option<BitBuf> {
+    encode_message_after(None, svc, msg, state)
+}
+
+/// [`encode_message`] after the messages in `before`, written in one stream.
+pub(super) fn encode_message_after(
+    before: Option<&BitBuf>,
+    svc: u32,
+    msg: &impl Encode,
+    state: &ParserState,
+) -> Option<BitBuf> {
     let mut bytes = Vec::new();
     let nbits = {
         let mut s = bitbuffer::BitWriteStream::new(&mut bytes, LittleEndian);
+        if let Some(b) = before {
+            let mut r = BitReadStream::new(BitReadBuffer::new(b.bytes(), LittleEndian));
+            s.write_bits(&r.read_bits(b.nbits()).ok()?).ok()?;
+        }
+        s.write_int(svc, TYPE_BITS).ok()?;
         msg.encode(&mut s, state).ok()?;
         s.bit_len()
     };
-    let mut w = BitWriter::new();
-    w.write_bits(svc, TYPE_BITS);
-    w.write_range(&bytes, 0..nbits);
-    Some(w.finish())
+    Some(BitBuf::from_stream(bytes, nbits))
 }
 
 /// The `PacketEntities` messages among `messages`.

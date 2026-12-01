@@ -6,8 +6,8 @@ use crate::Result;
 use crate::error::bail;
 
 /// A bit stream packed from bit 0: `bytes` holds exactly `nbits` bits, the last byte
-/// possibly partial. Only `BitWriter`, `from_bytes`, `slice` and `read_remaining` build one,
-/// which keeps the two fields consistent.
+/// possibly partial, its bits past the end zero. Only `BitWriter`, `slice`, `read_remaining`
+/// and the constructors here build one, which keeps the two fields consistent.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct BitBuf {
     bytes: Vec<u8>,
@@ -18,6 +18,13 @@ impl BitBuf {
     /// Whole bytes as a bit stream.
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         let nbits = bytes.len() * 8;
+        BitBuf { bytes, nbits }
+    }
+
+    /// What a `bitbuffer::BitWriteStream` wrote: `nbits` bits into `bytes`.
+    pub(crate) fn from_stream(bytes: Vec<u8>, nbits: usize) -> Self {
+        debug_assert_eq!(bytes.len(), nbits.div_ceil(8), "bytes for {nbits} bits");
+        debug_assert!(nbits.is_multiple_of(8) || bytes[nbits / 8] >> (nbits % 8) == 0, "zeros past the end");
         BitBuf { bytes, nbits }
     }
 

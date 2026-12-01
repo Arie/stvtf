@@ -20,7 +20,7 @@ use tf_demo_parser::demo::message::packetentities::{BaselineIndex, PacketEntitie
 use tf_demo_parser::demo::packet::datatable::ClassId;
 use tf_demo_parser::demo::sendprop::{SendProp, SendPropIdentifier, SendPropValue};
 
-use crate::net::bits::{BitBuf, BitWriter};
+use crate::net::bits::BitBuf;
 use crate::net::messages::{self, SVC_PACKETENTITIES};
 
 mod shot;
@@ -632,10 +632,7 @@ fn packet_entity(
 
 /// `net_Tick(tick)` and `msg`, as one message stream.
 fn encode(state: &ParserState, msg: &PacketEntitiesMessage, tick: u32) -> Option<BitBuf> {
-    let mut w = BitWriter::new();
-    w.write_buf(&messages::tick(tick as i32));
-    w.write_buf(&super::decoder::encode_message(SVC_PACKETENTITIES, msg, state)?);
-    Some(w.finish())
+    super::decoder::encode_message_after(Some(&messages::tick(tick as i32)), SVC_PACKETENTITIES, msg, state)
 }
 
 /// Whether two prop values are exactly the same. The parser's own `==` takes floats as equal when
