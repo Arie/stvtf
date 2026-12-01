@@ -22,11 +22,11 @@ impl Player<'_> {
         c.dec.scene_mut().hold_frames(keyed);
         let base = c.next_frame().and_then(|d| c.dec.entities(d));
         // With baselines of its own every frame is written anew, from what each client acked.
-        let floor = if c.dec.scene().own_baselines() { None } else { self.floor };
+        let floor = if c.dec.scene().own_baselines() { None } else { self.position.floor };
         if !follows(floor, base) {
             tracing::debug!(
                 "a frame the clients cannot follow, from {base:?}, they have from {:?}: a full update instead",
-                self.floor
+                self.position.floor
             );
             // Only its string table changes reach them; its sounds, events and temp entities do
             // not.
@@ -37,7 +37,7 @@ impl Player<'_> {
             return;
         }
         if let Some(Entities::Delta(b)) = base {
-            self.floor = Some(self.floor.map_or(b, |f| f.max(b)));
+            self.position.floor = Some(self.position.floor.map_or(b, |f| f.max(b)));
         }
         let was_paused = c.paused;
         let Some((bits, life)) = c.decode() else { return };
@@ -49,7 +49,7 @@ impl Player<'_> {
         hub.play(played);
         hub.upstream_stream(&bits, Part::Unreliable, &life);
         hub.upstream_flush();
-        self.clock = Some((c.tick() as f64 * f64::from(c.dec.tick_interval()), Instant::now()));
+        self.position.clock = Some((c.tick() as f64 * f64::from(c.dec.tick_interval()), Instant::now()));
         // The match's own HUD resets (a spawn, a new round) drop the notes too.
         if life.spans.iter().any(|s| crate::relay::server_msg::is_reset_hud(bits.bytes(), s)) {
             hub.reshow_notes(Instant::now());

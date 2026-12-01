@@ -28,6 +28,7 @@ mod names;
 mod notes;
 mod playback;
 mod player;
+mod position;
 mod run;
 mod shot;
 mod tuning;

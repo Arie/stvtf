@@ -48,10 +48,10 @@ fn the_relays_laser_is_loaded_once_per_demo_whose_match_loads_its_own() {
         }
     };
     in_game(&relay, Phase::Active);
-    p.rekeyed = true;
+    p.position.rekeyed = true;
     p.show_extras(&playback);
     assert_eq!(p.extras.laser, None, "a full update pending");
-    p.rekeyed = false;
+    p.position.rekeyed = false;
     p.show_extras(&playback);
     assert_eq!(p.extras.laser, Some(ours), "in the game");
     // The match loads its own: a new signon, after which the relay's is not loaded again.

@@ -8,6 +8,7 @@ use std::time::Instant;
 use super::cursor::Cursor;
 use super::extras::Extras;
 use super::index::Index;
+use super::position::Position;
 use super::tuning::{FRAME_WAIT, HAND_OVER_WAIT, IDLE, IDLE_NAP, NAP, NOT_A_FRAME, RETRY};
 use super::{Playback, Want, shot};
 use crate::Result;
@@ -50,15 +51,8 @@ pub(super) struct Player<'r> {
     pub(super) shot: shot::Shot,
     /// What the clients are shown besides the demo.
     pub(super) extras: Extras,
-    /// The clients' clock (seconds) at an instant.
-    pub(super) clock: Option<(f64, Instant)>,
-    /// Every client waits for a full update.
-    pub(super) rekeyed: bool,
-    /// The oldest frame the clients in the game may still have: a game client drops those older
-    /// than the base of each delta, and all on a full update.
-    pub(super) floor: Option<u32>,
-    /// Until when the full update waits, after their clock was put ahead.
-    pub(super) flushing: Option<Instant>,
+    /// Which frames the clients may have, whether they wait for a full update, their clock.
+    pub(super) position: Position,
     /// The demo whose signon the clients have: the next makes them reconnect first.
     signed_on: Option<std::path::PathBuf>,
     /// Since when a full update waits for the frame after it.
@@ -83,10 +77,7 @@ impl<'r> Player<'r> {
             past: Vec::new(),
             shot: shot::Shot::default(),
             extras: Extras::new(Instant::now()),
-            clock: None,
-            rekeyed: false,
-            floor: None,
-            flushing: None,
+            position: Position::default(),
             signed_on: None,
             frame_waited: None,
         }
@@ -108,7 +99,7 @@ impl Player<'_> {
             if self.open_wanted(&want, playback).is_break() {
                 continue;
             }
-            if self.flushing.is_none() {
+            if self.position.flushing.is_none() {
                 self.show_extras(playback);
             }
             match self.step(&want) {
@@ -151,7 +142,8 @@ impl Player<'_> {
 
     /// What the room shows besides the demo: kept beams, notes, voice, light and names.
     pub(super) fn show_extras(&mut self, playback: &Playback) {
-        self.extras.show(self.cur.as_ref(), &mut self.relay.hub(), playback, self.rekeyed, self.clock);
+        let (rekeyed, clock) = (self.position.rekeyed, self.position.clock);
+        self.extras.show(self.cur.as_ref(), &mut self.relay.hub(), playback, rekeyed, clock);
         // The room adds something else to the score: the clients keep the old one until a full
         // update.
         if self.cur.as_mut().is_some_and(|c| c.dec.scene_mut().set_score_add(playback.score())) {
@@ -280,10 +272,7 @@ impl Player<'_> {
         hub.send_keyframe(tick, &key, &since, c.paused);
         hub.reshow_notes(Instant::now());
         drop(hub);
-        self.floor = Some(super::follow::floor_after(self.floor, &c.dec, tick, &since));
-        if std::mem::take(&mut self.rekeyed) {
-            self.clock = Some((f64::from(tick) * f64::from(interval), Instant::now()));
-        }
+        self.position.keyed(&c.dec, tick, &since, interval);
         self.problem = None;
         // Those just in are told where the camera is.
         self.shot.cued = None;
@@ -319,8 +308,6 @@ fn target_tick(c: &Cursor, want: &Want, interval: f32) -> i64 {
 impl Player<'_> {
     /// Every client gets a full update.
     pub(super) fn rekey(&mut self) {
-        self.relay.hub().rekey_all(Instant::now());
-        self.rekeyed = true;
-        self.floor = None;
+        self.position.rekey(&mut self.relay.hub());
     }
 }

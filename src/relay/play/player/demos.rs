@@ -223,7 +223,6 @@ impl Player<'_> {
         self.extras.start(&c.path);
         self.signed_on = Some(c.path.clone());
         self.cur = Some(c);
-        self.floor = None;
-        self.clock = None;
+        self.position.start();
     }
 }

@@ -87,22 +87,18 @@ impl Player<'_> {
     /// Puts the clients' clock past their beams before a full update at `key` sets it back.
     /// Whether the full update is to wait.
     pub(super) fn flush(&mut self, key: i64, interval: f32) -> bool {
-        if let Some(until) = self.flushing {
+        if let Some(until) = self.position.flushing {
             if Instant::now() < until {
                 std::thread::sleep(NAP);
                 return true;
             }
-            self.flushing = None;
+            self.position.flushing = None;
             return false;
         }
-        let Some((at, since)) = self.clock.filter(|_| self.rekeyed) else { return false };
-        let now = at + since.elapsed().as_secs_f64();
-        let Some(ahead) = past_beams(now, key as f64 * f64::from(interval), self.extras.beams_until, interval) else {
-            return false;
-        };
+        let Some(ahead) = self.position.ahead_of_beams(key, interval, self.extras.beams_until) else { return false };
         tracing::debug!("the clients' clock put ahead to {ahead}, past the beams they see");
         self.relay.hub().send_to_waiting(&messages::tick(ahead));
-        self.flushing = Some(Instant::now() + FLUSH);
+        self.position.flushing = Some(Instant::now() + FLUSH);
         self.extras.beams_until = 0.0;
         self.extras.kept.clear();
         self.extras.light.again();
