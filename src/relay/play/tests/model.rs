@@ -408,21 +408,56 @@ fn long_run() -> (std::ops::Range<u64>, usize) {
     (first..first + seeds, turns as usize)
 }
 
-/// A game client on a line that loses, reorders and stalls follows a demo through seeks, pauses
-/// and full updates without ever being sent what it cannot take.
-#[test]
-fn a_game_client_on_a_bad_line_follows_a_demo_through_seeks_and_pauses() {
-    fuzz_seeds(&crate::testing::fixture("pl_upward.dem"), 1..7, 1500);
+/// A test for each seed named, of `run`, in a module named for what they test: the harness runs
+/// them side by side.
+macro_rules! each_seed {
+    ($(#[$doc:meta])* $name:ident, $run:expr, $($test:ident = $seed:literal),+) => {
+        $(#[$doc])*
+        mod $name {
+            $(
+                #[test]
+                fn $test() {
+                    let run: fn(std::ops::Range<u64>) = $run;
+                    run($seed..$seed + 1);
+                }
+            )+
+        }
+    };
 }
 
-/// The same over a recording of a live server, whose frames build on one a few ticks back.
-#[test]
-fn a_game_client_on_a_bad_line_follows_a_live_recording() {
-    let opt = crate::Options { snapshot_hz: 0.0, ..crate::Options::default() };
-    let live = crate::demo::record_capture_for_tests("bots_cp_badlands.cap", &opt).1;
-    fuzz_seeds(&live, 1..7, 1500);
+each_seed!(
+    /// A game client on a line that loses, reorders and stalls follows a demo through seeks,
+    /// pauses and full updates without ever being sent what it cannot take.
+    a_game_client_on_a_bad_line_follows_a_demo_through_seeks_and_pauses,
+    |seeds| super::fuzz_seeds(&crate::testing::fixture("pl_upward.dem"), seeds, 1500),
+    seed_1 = 1,
+    seed_2 = 2,
+    seed_3 = 3,
+    seed_4 = 4,
+    seed_5 = 5,
+    seed_6 = 6
+);
+
+/// A recording of a live server, made once for the tests that play it.
+fn live_recording() -> &'static std::path::Path {
+    static LIVE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    LIVE.get_or_init(|| {
+        let opt = crate::Options { snapshot_hz: 0.0, ..crate::Options::default() };
+        crate::demo::record_capture_for_tests("bots_cp_badlands.cap", &opt).1
+    })
 }
 
+each_seed!(
+    /// The same over a recording of a live server, whose frames build on one a few ticks back.
+    a_game_client_on_a_bad_line_follows_a_live_recording,
+    |seeds| super::fuzz_seeds(super::live_recording(), seeds, 1500),
+    seed_1 = 1,
+    seed_2 = 2,
+    seed_3 = 3,
+    seed_4 = 4,
+    seed_5 = 5,
+    seed_6 = 6
+);
 /// Many more seeds, by hand: `STVTF_FUZZ="500 4000" cargo test --release --lib model -- --ignored`.
 #[test]
 #[ignore = "a long fuzz run"]
