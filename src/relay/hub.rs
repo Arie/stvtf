@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::admission::Admission;
@@ -41,7 +42,7 @@ pub(super) struct Hub {
     pub(super) since_full: Option<Vec<BitBuf>>,
     /// Messages a client gets again, reliably, after every full update, which drops what they
     /// show (a room's note bubbles).
-    pub(super) notes: Vec<BitBuf>,
+    pub(super) notes: Vec<Arc<BitBuf>>,
     /// Sent once with the next full update.
     with_next: Vec<BitBuf>,
     /// When the last full update came, to space out asking for more.
@@ -239,7 +240,7 @@ impl Hub {
             return;
         }
         for span in &life.spans {
-            let msg = BitReader::slice(bits.bytes(), span.bits.clone());
+            let msg = Arc::new(BitReader::slice(bits.bytes(), span.bits.clone()));
             if u32::from(span.id) == SVC_SERVERINFO {
                 self.restart_signon(now);
             }
@@ -335,9 +336,11 @@ impl Hub {
         let kept = || std::iter::once(key.clone()).chain(since.iter().cloned()).collect();
         self.since_full = (!self.mode.is_play()).then(kept);
         // Always sent: a client shown "paused" before a jump may no longer be paused.
-        let pause = set_pause(paused);
+        let pause = Arc::new(set_pause(paused));
         // TF2's player bar freezes until its clock passes its last draw; re-showing resets that.
-        let again = std::mem::take(&mut self.with_next);
+        let again: Vec<Arc<BitBuf>> = std::mem::take(&mut self.with_next).into_iter().map(Arc::new).collect();
+        // The full update and `since`, shared by the clients that get them reliably.
+        let mut reliable: Option<(Arc<BitBuf>, Vec<Arc<BitBuf>>)> = None;
         for (addr, c) in &mut self.clients {
             if c.takes_full_update(&self.backlog) {
                 tracing::debug!("relay: {addr} gets a keyframe of {} bits", key.nbits());
@@ -352,6 +355,8 @@ impl Hub {
                 if c.keys_lost > 0 {
                     // The last was lost: this one reliably.
                     tracing::debug!("relay: {addr} gets it reliably");
+                    let (key, since) = reliable
+                        .get_or_insert_with(|| (Arc::new(key.clone()), since.iter().cloned().map(Arc::new).collect()));
                     c.key_place = Some(c.queue.push(key.clone()));
                     c.queue.extend(since.iter().cloned());
                     self.out.burst(*addr, c, Empty::Send, now);
@@ -411,7 +416,7 @@ impl Hub {
 
     /// What a client gets after every full update from now on, in place of what it got before.
     pub(super) fn set_notes(&mut self, notes: Vec<BitBuf>) {
-        self.notes = notes;
+        self.notes = notes.into_iter().map(Arc::new).collect();
     }
 
     /// The clients in the game had their HUD reset, which drops the notes: they get them again a
@@ -467,6 +472,7 @@ impl Hub {
 
     /// A message for the clients in the game, reliably.
     pub(super) fn queue_to_active(&mut self, msg: &BitBuf) {
+        let msg = Arc::new(msg.clone());
         for c in self.clients.values_mut().filter(|c| c.phase == Phase::Active) {
             c.queue.push(msg.clone());
         }

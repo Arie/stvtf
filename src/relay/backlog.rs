@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use super::client::{Client, Phase, TableChange};
 use crate::net::bits::BitBuf;
@@ -10,7 +11,8 @@ use crate::net::messages::Signon;
 
 /// A reliable message a client signing on needs, and the signon state it waits for after it.
 pub(super) struct Entry {
-    pub(super) bits: BitBuf,
+    /// Shared with the queues of the clients it is given to.
+    pub(super) bits: Arc<BitBuf>,
     pub(super) gate: Option<Signon>,
 }
 
@@ -18,9 +20,9 @@ pub(super) struct Backlog {
     entries: Vec<Entry>,
     /// The string table changes in it, so that none is added twice: a server sends its own again
     /// in each datagram until acked, and the relay adds each of its own once.
-    tables: HashSet<BitBuf>,
+    tables: HashSet<Arc<BitBuf>>,
     /// The last string table change added.
-    last_table: Option<BitBuf>,
+    last_table: Option<Arc<BitBuf>>,
     /// While open, every reliable message joins it: from a signon's start until the first
     /// entities after it.
     pub(super) open: bool,
@@ -49,8 +51,8 @@ impl Backlog {
         self.entries.get(index)
     }
 
-    pub(super) fn push(&mut self, bits: BitBuf, gate: Option<Signon>) {
-        self.entries.push(Entry { bits, gate });
+    pub(super) fn push(&mut self, bits: impl Into<Arc<BitBuf>>, gate: Option<Signon>) {
+        self.entries.push(Entry { bits: bits.into(), gate });
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = &Entry> {
@@ -59,6 +61,7 @@ impl Backlog {
 
     /// Adds an entry of a handover's backlog; a string table change is recorded as one.
     pub(super) fn restore(&mut self, bits: BitBuf, gate: Option<Signon>) {
+        let bits = Arc::new(bits);
         if super::handover::is_table_change(&bits) {
             self.tables.insert(bits.clone());
             self.last_table = Some(bits.clone());
@@ -94,9 +97,10 @@ impl Backlog {
         clients: &mut HashMap<SocketAddr, Client>,
         delivery: Delivery,
     ) {
-        if self.last_table.as_ref() == Some(msg) {
+        if self.last_table.as_deref() == Some(msg) {
             return;
         }
+        let msg = Arc::new(msg.clone());
         self.last_table = Some(msg.clone());
         self.tables.insert(msg.clone());
         self.push(msg.clone(), None);

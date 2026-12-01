@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::backlog::Backlog;
@@ -35,7 +36,7 @@ pub(super) struct TableChange {
     pub(super) in_datagram: bool,
     /// The place of its reliable copy (see [`Queue`]).
     pub(super) place: u64,
-    pub(super) msg: BitBuf,
+    pub(super) msg: Arc<BitBuf>,
 }
 
 pub(super) struct Client {
@@ -213,7 +214,7 @@ impl Client {
     /// acked yet. None when there are none to add.
     pub(super) fn with_tables_unacked(&mut self, tick: u32, stream: &BitBuf) -> Option<BitBuf> {
         let again: Vec<&BitBuf> =
-            self.tables_unacked.iter().filter(|t| t.first.is_some() || !t.in_datagram).map(|t| &t.msg).collect();
+            self.tables_unacked.iter().filter(|t| t.first.is_some() || !t.in_datagram).map(|t| &*t.msg).collect();
         let out = (!again.is_empty()).then(|| {
             let mut w = crate::net::bits::BitWriter::new();
             for t in again {
@@ -276,7 +277,7 @@ impl Client {
 
     /// The client goes into the game: it gets `notes`, and again once its HUD is up (those sent
     /// with its first entities may come before the HUD).
-    pub(super) fn enter_notes(&mut self, notes: &[BitBuf], now: Instant) {
+    pub(super) fn enter_notes(&mut self, notes: &[Arc<BitBuf>], now: Instant) {
         self.queue.extend(notes.iter().cloned());
         self.notes_entered = Some(now + NOTES_AFTER_ENTERING);
     }

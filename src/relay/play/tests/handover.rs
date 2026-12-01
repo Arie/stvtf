@@ -150,7 +150,7 @@ fn going_into_a_demo_played_before_starts_from_its_checkpoints() {
         assert!(p.goes_on_into(&want.demo));
         let c = p.cur.as_ref().unwrap();
         assert_eq!(c.tick(), at);
-        let backlog: Vec<BitBuf> = relay.hub().backlog.entries().map(|e| e.bits.clone()).collect();
+        let backlog: Vec<BitBuf> = relay.hub().backlog.entries().map(|e| (*e.bits).clone()).collect();
         let whole = Cursor::open_detached(&next).unwrap();
         (at, c.tables.len(), backlog, c.dec.scene().set_tables_back(&whole.dec).map(|m| m.len()))
     };

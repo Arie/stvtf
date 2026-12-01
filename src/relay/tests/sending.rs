@@ -106,7 +106,7 @@ fn notes_go_again_once_a_client_is_in_and_after_a_hud_reset() {
     hub.clients.get_mut(&active).unwrap().enter_notes(&hub.notes.clone(), now);
     let queued = |hub: &mut Hub| {
         let queue = &mut hub.clients.get_mut(&active).unwrap().queue;
-        queue.take(queue.len())
+        queue.take(queue.len()).into_iter().map(std::sync::Arc::unwrap_or_clone).collect::<Vec<_>>()
     };
     assert_eq!(queued(&mut hub), std::slice::from_ref(&note), "with its entities");
     hub.send_due_notes(now);
@@ -160,7 +160,7 @@ fn tables_set_back_go_again_on_every_jump_back() {
         hub.upstream_flush();
         hub.clients.get_mut(&active).unwrap().queue.clear();
         hub.set_tables_back(std::slice::from_ref(&later), std::slice::from_ref(&back));
-        assert_eq!(&*hub.clients[&active].queue, std::slice::from_ref(&back), "jump back {round}");
+        assert_eq!(hub.clients[&active].queue.owned(), std::slice::from_ref(&back), "jump back {round}");
     }
 }
 
@@ -185,7 +185,7 @@ fn a_demos_table_change_the_same_as_an_earlier_one_reaches_the_clients_again() {
         let life = Lifecycle { spans: life.spans.clone(), ..Lifecycle::default() };
         hub.upstream_stream(msg, Part::Unreliable, &life);
     }
-    assert_eq!(hub.clients[&active].queue[3..], [bits.clone(), taken, bits]);
+    assert_eq!(hub.clients[&active].queue.owned()[3..], [bits.clone(), taken, bits]);
 }
 
 /// A game client keeps its last 128 frames. One whose acks stopped coming is not sent a delta
@@ -334,7 +334,7 @@ fn a_table_change_goes_before_the_entities_until_its_reliable_copy_arrived() {
     c.ack(10);
     let (change, stream) = (messages::tick(1), messages::tick(2));
     let place = c.queue.push(change.clone());
-    c.tables_unacked.push(TableChange { first: None, in_datagram: true, place, msg: change });
+    c.tables_unacked.push(TableChange { first: None, in_datagram: true, place, msg: change.into() });
     assert!(c.with_tables_unacked(11, &stream).is_none(), "the datagram has it");
     c.sent_frame(11);
     c.ack(11);
