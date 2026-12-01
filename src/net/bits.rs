@@ -6,7 +6,7 @@ use crate::Result;
 use crate::error::bail;
 
 /// A bit stream packed from bit 0: `bytes` holds exactly `nbits` bits, the last byte
-/// possibly partial. Only `BitWriter`, `from_bytes` and `read_remaining` build one,
+/// possibly partial. Only `BitWriter`, `from_bytes`, `slice` and `read_remaining` build one,
 /// which keeps the two fields consistent.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct BitBuf {
@@ -58,16 +58,7 @@ impl<'a> BitReader<'a> {
         if n > 32 || n > self.bits_left() {
             bail!("cannot read {n} bits: past the end");
         }
-        let mut val: u64 = 0;
-        let mut got = 0;
-        while got < n {
-            let byte = u64::from(self.data[(self.pos + got) >> 3]);
-            let shift = (self.pos + got) & 7;
-            let take = (8 - shift).min(n - got);
-            let bits = (byte >> shift) & ((1 << take) - 1);
-            val |= bits << got;
-            got += take;
-        }
+        let val = word_at(self.data, self.pos) & ((1 << n) - 1);
         self.pos += n;
         Ok(val as u32)
     }
@@ -94,9 +85,9 @@ impl<'a> BitReader<'a> {
 
     /// The bits in `range`, repacked to start at bit 0.
     pub fn slice(data: &'a [u8], range: Range<usize>) -> BitBuf {
-        let mut w = BitWriter::new();
-        w.write_range(data, range);
-        w.finish()
+        let mut bytes = Vec::new();
+        append_bits(&mut bytes, data, range.clone());
+        BitBuf { bytes, nbits: range.len() }
     }
 
     pub fn read_varint32(&mut self) -> Result<u32> {
@@ -127,31 +118,64 @@ impl<'a> BitReader<'a> {
         if n.checked_mul(8).is_none_or(|bits| bits > self.bits_left()) {
             bail!("cannot read {n} bytes: past the end");
         }
-        if self.pos.is_multiple_of(8) {
-            let start = self.pos >> 3;
-            self.pos += n * 8;
-            return Ok(self.data[start..start + n].to_vec());
-        }
-        (0..n).map(|_| self.read_u8()).collect()
+        let mut out = Vec::new();
+        append_bits(&mut out, self.data, self.pos..self.pos + n * 8);
+        self.pos += n * 8;
+        Ok(out)
     }
 
     /// Every remaining bit, repacked to start at bit 0.
     pub fn read_remaining(&mut self) -> BitBuf {
         let nbits = self.bits_left();
-        let mut out = vec![0u8; nbits.div_ceil(8)];
-        let shift = self.pos & 7;
-        let start = self.pos >> 3;
-        for (i, slot) in out.iter_mut().enumerate() {
-            let lo = u16::from(self.data[start + i]);
-            let hi = u16::from(*self.data.get(start + i + 1).unwrap_or(&0));
-            *slot = (((hi << 8) | lo) >> shift) as u8;
-        }
-        if !nbits.is_multiple_of(8) {
-            let last = out.len() - 1;
-            out[last] &= (1u8 << (nbits % 8)) - 1;
-        }
+        let buf = Self::slice(self.data, self.pos..self.pos + nbits);
         self.pos += nbits;
-        BitBuf { bytes: out, nbits }
+        buf
+    }
+}
+
+/// The 57 or more bits of `data` from bit `pos` on, zeros past its end.
+#[inline]
+fn word_at(data: &[u8], pos: usize) -> u64 {
+    let at = pos >> 3;
+    let word = if let Some(w) = data.get(at..at + 8) {
+        u64::from_le_bytes(w.try_into().unwrap_or_default())
+    } else {
+        let mut w = [0u8; 8];
+        let rest = data.get(at..).unwrap_or_default();
+        w[..rest.len()].copy_from_slice(rest);
+        u64::from_le_bytes(w)
+    };
+    word >> (pos & 7)
+}
+
+/// Appends the bits of `data` in `range` to `out`, packed from bit 0 of a new byte, the bits
+/// past the range in the last byte zero. Bits past the end of `data` are zeros.
+fn append_bits(out: &mut Vec<u8>, data: &[u8], range: Range<usize>) {
+    let nbytes = range.len().div_ceil(8);
+    let at = range.start >> 3;
+    let end = out.len() + nbytes;
+    if range.start.is_multiple_of(8) {
+        out.extend_from_slice(data.get(at..data.len().min(at + nbytes)).unwrap_or_default());
+    } else {
+        let shift = range.start & 7;
+        out.reserve(nbytes);
+        // Seven bytes from each eight read, while eight are there.
+        let mut i = 0;
+        while i + 7 <= nbytes
+            && let Some(w) = data.get(at + i..at + i + 8)
+        {
+            let w = u64::from_le_bytes(w.try_into().unwrap_or_default()) >> shift;
+            out.extend_from_slice(&w.to_le_bytes()[..7]);
+            i += 7;
+        }
+        while i < nbytes {
+            out.push(word_at(data, range.start + i * 8) as u8);
+            i += 1;
+        }
+    }
+    out.resize(end, 0);
+    if !range.len().is_multiple_of(8) {
+        out[end - 1] &= (1u8 << (range.len() % 8)) - 1;
     }
 }
 
@@ -168,21 +192,19 @@ impl BitWriter {
 
     pub fn write_bits(&mut self, val: u32, n: usize) {
         debug_assert!(n <= 32, "write_bits({n})");
-        let mut val = if n < 32 { val & ((1 << n) - 1) } else { val };
-        let mut left = n;
-        // A byte's free bits at a time.
-        while left > 0 {
-            let used = self.nbits % 8;
-            if used == 0 {
-                self.bytes.push(0);
-            }
-            let take = (8 - used).min(left);
-            let last = self.bytes.len() - 1;
-            self.bytes[last] |= ((val & ((1 << take) - 1)) as u8) << used;
-            val >>= take;
-            left -= take;
-            self.nbits += take;
+        let used = self.nbits & 7;
+        let val = (u64::from(val) & ((1 << n) - 1)) << used;
+        let bytes = val.to_le_bytes();
+        // The low byte goes into the last one when that has room.
+        let from = usize::from(used > 0);
+        if used > 0
+            && let Some(last) = self.bytes.last_mut()
+        {
+            *last |= bytes[0];
         }
+        self.nbits += n;
+        let grow = self.nbits.div_ceil(8) - self.bytes.len();
+        self.bytes.extend_from_slice(&bytes[from..from + grow]);
     }
 
     pub fn write_bit(&mut self, b: bool) {
@@ -198,9 +220,7 @@ impl BitWriter {
     }
 
     pub fn write_bytes(&mut self, data: &[u8]) {
-        for &b in data {
-            self.write_u8(b);
-        }
+        self.write_range(data, 0..data.len() * 8);
     }
 
     pub fn write_string(&mut self, s: &str) {
@@ -215,13 +235,15 @@ impl BitWriter {
 
     /// Appends the bits of `data` in `range`, which must lie within it.
     pub(crate) fn write_range(&mut self, data: &[u8], range: Range<usize>) {
-        let mut r = BitReader::at(data, range.start);
-        let mut left = range.len();
-        while left > 0 {
-            let n = left.min(32);
-            self.write_bits(r.read_bits(n).unwrap_or(0), n);
-            left -= n;
+        // Up to a byte boundary a few bits at a time, then whole bytes.
+        let used = self.nbits & 7;
+        let lead = if used == 0 { 0 } else { (8 - used).min(range.len()) };
+        if lead > 0 {
+            self.write_bits(word_at(data, range.start) as u32 & ((1 << lead) - 1), lead);
         }
+        let rest = range.start + lead..range.end;
+        self.nbits += rest.len();
+        append_bits(&mut self.bytes, data, rest);
     }
 
     pub fn write_varint32(&mut self, mut v: u32) {
@@ -306,6 +328,46 @@ mod tests {
         assert_eq!(r.read_bits(8).unwrap(), 0xff);
         assert!(r.read_bit().is_err());
         assert!(BitReader::new(&data).read_bytes(usize::MAX).is_err(), "no overflow in the length check");
+    }
+
+    /// Bit `i` of `data`.
+    fn bit(data: &[u8], i: usize) -> bool {
+        data[i / 8] >> (i % 8) & 1 == 1
+    }
+
+    #[test]
+    fn whole_words_match_a_bit_at_a_time() {
+        let data: Vec<u8> = (0..40u32).map(|i| (i.wrapping_mul(0x9e37_79b9) >> 13) as u8).collect();
+        for lead in 0..9 {
+            for start in [0, 1, 5, 8, 13] {
+                for len in [0, 1, 7, 8, 9, 31, 32, 33, 56, 57, 64, 100, 200] {
+                    let range = start..start + len;
+                    let mut w = BitWriter::new();
+                    w.write_bits(0x1ff, lead);
+                    w.write_range(&data, range.clone());
+                    let got = w.finish();
+                    let mut want = BitWriter::new();
+                    want.write_bits(0x1ff, lead);
+                    for i in range.clone() {
+                        want.write_bit(bit(&data, i));
+                    }
+                    assert_eq!(got, want.finish(), "lead {lead}, range {range:?}");
+                    let sliced = BitReader::slice(&data, range.clone());
+                    assert_eq!(sliced.nbits(), len);
+                    assert!((0..len).all(|i| bit(sliced.bytes(), i) == bit(&data, start + i)));
+                    let mut r = BitReader::at(&data, start);
+                    for n in [len.min(32), len.saturating_sub(32).min(32)] {
+                        let v = r.read_bits(n).unwrap();
+                        let at = r.pos() - n;
+                        assert!((0..n).all(|i| (v >> i & 1 == 1) == bit(&data, at + i)), "read {n} at {at}");
+                    }
+                }
+            }
+        }
+        let mut r = BitReader::at(&data, 3);
+        let bytes = r.read_bytes(20).unwrap();
+        assert!((0..160).all(|i| bit(&bytes, i) == bit(&data, 3 + i)));
+        assert_eq!(r.read_remaining(), BitReader::slice(&data, 163..data.len() * 8));
     }
 
     #[test]
