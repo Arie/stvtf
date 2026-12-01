@@ -226,8 +226,13 @@ impl Player<'_> {
         }
         self.follow_pause(want);
         self.jump_ahead(want, target, jump)?;
-        self.relay.hub().rekey_unacked(Instant::now());
-        if !self.relay.hub().wants_keyframe() {
+        // One lock: whether one is wanted is of the clients as `rekey_unacked` left them.
+        let wants_keyframe = {
+            let mut hub = self.relay.hub();
+            hub.rekey_unacked(Instant::now());
+            hub.wants_keyframe()
+        };
+        if !wants_keyframe {
             self.frame_waited = None;
         } else if self.send_keyframe(interval).is_break() {
             return Ok(());
