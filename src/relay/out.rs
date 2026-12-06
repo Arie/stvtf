@@ -65,8 +65,13 @@ impl Out {
         // A send error is a client gone or unreachable: its timeout drops it.
         if pkt.len() > split::SPLIT_SIZE {
             self.split_group = self.split_group.wrapping_add(1);
-            for part in split::split(&pkt, self.split_group) {
-                let _ = self.sock.send_to(&part, addr);
+            if let Some(parts) = split::split(&pkt, self.split_group) {
+                for part in parts {
+                    let _ = self.sock.send_to(&part, addr);
+                }
+            } else {
+                // Past 255 parts the part number has no room: drop it and the client asks again.
+                tracing::warn!(%addr, len = pkt.len(), "cannot split a client packet past the cap");
             }
         } else {
             let _ = self.sock.send_to(&pkt, addr);

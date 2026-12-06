@@ -84,24 +84,32 @@ impl SplitReassembler {
 /// 564 to 1248 the engine accepts.
 pub const SPLIT_SIZE: usize = 1200;
 
-/// Cuts a datagram too large for one packet into `-2` parts of group `group`.
-pub fn split(datagram: &[u8], group: i32) -> Vec<Vec<u8>> {
-    let chunks: Vec<&[u8]> = datagram.chunks(SPLIT_SIZE).collect();
-    let count = u8::try_from(chunks.len()).expect("internal error: a datagram split into over 255 parts");
-    chunks
-        .iter()
-        .enumerate()
-        .map(|(n, chunk)| {
-            let mut d = Vec::with_capacity(HEADER_LEN + chunk.len());
-            d.extend_from_slice(&MARKER_SPLIT.to_le_bytes());
-            d.extend_from_slice(&group.to_le_bytes());
-            d.push(count);
-            d.push(n as u8);
-            d.extend_from_slice(&(SPLIT_SIZE as u16).to_le_bytes());
-            d.extend_from_slice(chunk);
-            d
-        })
-        .collect()
+/// The most bytes [`split`] can cut: 255 parts, the ceiling of the u8 part number.
+const MAX_SPLIT_DATAGRAM: usize = u8::MAX as usize * SPLIT_SIZE;
+
+/// Cuts a datagram too large for one packet into `-2` parts of group `group`. None when it would
+/// need more than 255 parts: the part number is a u8.
+pub fn split(datagram: &[u8], group: i32) -> Option<Vec<Vec<u8>>> {
+    if datagram.len() > MAX_SPLIT_DATAGRAM {
+        return None;
+    }
+    let count = datagram.len().div_ceil(SPLIT_SIZE) as u8;
+    Some(
+        datagram
+            .chunks(SPLIT_SIZE)
+            .enumerate()
+            .map(|(n, chunk)| {
+                let mut d = Vec::with_capacity(HEADER_LEN + chunk.len());
+                d.extend_from_slice(&MARKER_SPLIT.to_le_bytes());
+                d.extend_from_slice(&group.to_le_bytes());
+                d.push(count);
+                d.push(n as u8);
+                d.extend_from_slice(&(SPLIT_SIZE as u16).to_le_bytes());
+                d.extend_from_slice(chunk);
+                d
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -133,13 +141,19 @@ mod tests {
     #[test]
     fn split_parts_join_again() {
         let data: Vec<u8> = (0..3000).map(|i| (i % 251) as u8).collect();
-        let parts = split(&data, 4);
+        let parts = split(&data, 4).unwrap();
         assert_eq!(parts.len(), 3);
         let mut r = SplitReassembler::default();
         let now = Instant::now();
         assert!(r.feed(&parts[2], now).is_none());
         assert!(r.feed(&parts[0], now).is_none());
         assert_eq!(r.feed(&parts[1], now).unwrap(), data);
+    }
+
+    #[test]
+    fn a_datagram_past_the_cap_does_not_split() {
+        assert!(split(&vec![0; MAX_SPLIT_DATAGRAM], 0).is_some());
+        assert!(split(&vec![0; MAX_SPLIT_DATAGRAM + 1], 0).is_none());
     }
 
     #[test]
