@@ -27,6 +27,10 @@ const SLOW_SIGNON: &str = "stv.tf: took too long to load, retry";
 /// Shown in the console of a client dropped for not taking its reliable data.
 const NO_ACKS: &str = "stv.tf: lost connection, retry";
 
+/// The most unreliable bits a server may push into one of our client packets: well over any
+/// legitimate full update, and well under what one client packet can split into.
+const MAX_TAIL_BITS: usize = 256 * 1024 * 8;
+
 /// Everything the upstream and client threads share.
 pub(super) struct Hub {
     pub(super) out: Out,
@@ -220,13 +224,23 @@ impl Hub {
             if entities {
                 self.backlog.open = false;
             }
-            self.tail_full |= life.full_update;
             let mut w = BitWriter::new();
             if let Some(earlier) = &self.tail {
                 w.write_buf(earlier);
             }
             w.write_buf(&life.cut(bits));
-            self.tail = Some(w.finish());
+            let joined = w.finish();
+            if joined.nbits() > MAX_TAIL_BITS {
+                // A legitimate full update is a few tens of KB, well under the cap: an upstream
+                // past it is sending more than a client packet can carry anyway. Drop this
+                // flush's tail so no client packet is skipped later for being too large.
+                tracing::warn!(bits = joined.nbits(), "upstream tail past the cap, dropping this flush");
+                self.tail = None;
+                self.tail_full = false;
+                return;
+            }
+            self.tail_full |= life.full_update;
+            self.tail = Some(joined);
             // The server sends string table changes (new instance baselines among them) in the
             // unreliable part, again in each datagram until acked. A client that joins later
             // needs them: without an entity class's baseline, a game client stops with

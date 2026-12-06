@@ -188,6 +188,20 @@ fn a_demos_table_change_the_same_as_an_earlier_one_reaches_the_clients_again() {
     assert_eq!(hub.clients[&active].queue.owned()[3..], [bits.clone(), taken, bits]);
 }
 
+/// A legitimate full update is a few tens of KB; past the cap the hub drops it so no client
+/// packet is built from it.
+#[test]
+fn an_upstream_tail_past_the_cap_is_dropped() {
+    let (mut hub, _) = hub_with_one_in();
+    let bits = BitBuf::from_bytes(vec![0; 300 * 1024]);
+    let life =
+        Lifecycle { spans: vec![Span { id: 0, bits: 0..bits.nbits() }], full_update: true, ..Lifecycle::default() };
+    hub.upstream_stream(&bits, Part::Unreliable, &life);
+    hub.upstream_flush();
+    assert!(hub.last_full.is_none(), "the oversize full update went nowhere");
+    assert!(hub.since_full.is_none());
+}
+
 /// A game client keeps its last 128 frames. One whose acks stopped coming is not sent a delta
 /// from the frame it acked once it was sent that many since: it may no longer have it.
 #[test]
