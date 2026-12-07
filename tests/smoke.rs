@@ -146,7 +146,7 @@ fn decode(path: &Path) -> Outcome {
     };
     let result =
         catch_unwind(AssertUnwindSafe(|| stvtf::decode::demo_file(&bytes, stvtf::DEFAULT_SNAPSHOT_HZ, &mut emit)));
-    outcome.digest = format!("{:x}", md5.compute());
+    outcome.digest = format!("{:x}", md5.finalize());
     outcome.failure = match result {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(format!("{e:#}")),
