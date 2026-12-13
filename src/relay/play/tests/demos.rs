@@ -176,3 +176,34 @@ fn a_demo_that_will_never_open_is_not_tried_again() {
     assert!(p.open_wanted(&want, &playback).is_break());
     assert_eq!(p.given_up.as_ref(), Some(&want.demo), "not opened again: gone, it would be one not there yet");
 }
+
+/// TF2 clients are told to download maps from serveme.tf's fastdl over HTTPS, whatever the demo
+/// says (plain HTTP to a game server's address, in these).
+#[test]
+fn clients_download_maps_from_fastdl_over_https_whatever_the_demo_says() {
+    use crate::net::bits::BitReader;
+    use crate::net::messages::NET_SETCONVAR;
+    use crate::relay::server_msg::DOWNLOADS;
+    let urls = |hub: &crate::relay::hub::Hub| -> Vec<String> {
+        let mut urls = Vec::new();
+        for entry in hub.backlog.entries() {
+            let mut r = BitReader::new(entry.bits.bytes());
+            if r.read_bits(TYPE_BITS).unwrap() != NET_SETCONVAR {
+                continue;
+            }
+            for _ in 0..r.read_u8().unwrap() {
+                let (key, value) = (r.read_string(1024).unwrap(), r.read_string(1024).unwrap());
+                if key == "sv_downloadurl" {
+                    urls.push(value);
+                }
+            }
+        }
+        urls
+    };
+    for demo in ["ctf_ballin_sky.dem", "mvm_crossing.dem", "pl_upward.dem"] {
+        let hub = std::sync::Mutex::new(Bench::new("", 1).hub);
+        Cursor::open(&crate::testing::fixture(demo), &hub).unwrap();
+        let urls = urls(&hub.into_inner().unwrap());
+        assert!(!urls.is_empty() && urls.iter().all(|u| u == DOWNLOADS), "{demo}: {urls:?}");
+    }
+}

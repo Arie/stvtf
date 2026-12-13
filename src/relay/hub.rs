@@ -10,7 +10,9 @@ use super::admission::Admission;
 use super::backlog::{Backlog, Delivery};
 use super::client::{Client, Phase};
 use super::out::{Empty, Out};
-use super::server_msg::{is_table_change, set_pause, signon_state, table_changes, vgui_menu};
+use super::server_msg::{
+    is_table_change, our_downloads, set_pause, signon_state, table_changes, vgui_menu, with_our_downloads,
+};
 use super::tuning::{
     CLIENT_TIMEOUT, KEEPALIVE, MAX_SINCE_FULL, NO_DATA, NOTES_AFTER_RESET, SIGNON_HOLD, SIGNON_TIMEOUT, SPECTATORS,
     TRACE_EVERY,
@@ -251,21 +253,33 @@ impl Hub {
             return;
         }
         for span in &life.spans {
-            let msg = Arc::new(BitReader::slice(bits.bytes(), span.bits.clone()));
-            if u32::from(span.id) == SVC_SERVERINFO {
+            let msg = BitReader::slice(bits.bytes(), span.bits.clone());
+            let msg = with_our_downloads(span.id, &msg).unwrap_or(msg);
+            let info = u32::from(span.id) == SVC_SERVERINFO;
+            if info {
                 self.restart_signon(now);
             }
-            if self.backlog.open || is_table_change(span.id) {
-                let gate =
-                    signon_state(span.id, &msg).filter(|s| matches!(s, Signon::New | Signon::PreSpawn | Signon::Spawn));
-                self.backlog.push(msg, gate);
-                for c in self.clients.values_mut() {
-                    c.pump(&self.backlog);
-                }
-            } else {
-                for c in self.clients.values_mut().filter(|c| c.caught_up(&self.backlog)) {
-                    c.queue.push(msg.clone());
-                }
+            self.upstream_reliable(span.id, msg);
+            if info {
+                // For a source that sets no download URL.
+                self.upstream_reliable(messages::NET_SETCONVAR as u8, our_downloads());
+            }
+        }
+    }
+
+    /// A reliable message of type `id` from upstream, into the backlog in a signon or to the
+    /// clients in the game.
+    fn upstream_reliable(&mut self, id: u8, msg: BitBuf) {
+        let msg = Arc::new(msg);
+        if self.backlog.open || is_table_change(id) {
+            let gate = signon_state(id, &msg).filter(|s| matches!(s, Signon::New | Signon::PreSpawn | Signon::Spawn));
+            self.backlog.push(msg, gate);
+            for c in self.clients.values_mut() {
+                c.pump(&self.backlog);
+            }
+        } else {
+            for c in self.clients.values_mut().filter(|c| c.caught_up(&self.backlog)) {
+                c.queue.push(msg.clone());
             }
         }
     }
