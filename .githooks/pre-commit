@@ -1,7 +1,0 @@
-#!/bin/sh
-# Runs the fast CI checks before each commit. Enable once per clone with:
-#   ln -s ../../.githooks/pre-commit .git/hooks/pre-commit
-# Skip in an emergency with `git commit --no-verify`.
-set -e
-cargo +nightly fmt --all --check || { echo "pre-commit: run 'cargo +nightly fmt' to fix formatting"; exit 1; }
-cargo clippy --all-targets --locked --quiet -- -D warnings

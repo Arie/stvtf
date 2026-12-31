@@ -156,6 +156,5 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-mise
       - run: mise run lock-check
-      - run: shellcheck .githooks/pre-commit
       - run: actionlint
       - run: zizmor --offline --quiet .github

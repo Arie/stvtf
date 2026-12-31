@@ -37,7 +37,6 @@ run = [
   "cargo +nightly fmt --all --check",
   "cargo clippy --all-targets --locked --quiet -- -D warnings",
   "cargo machete",
-  "shellcheck .githooks/pre-commit",
   "actionlint",
   "zizmor --offline --quiet .github",
 ]
