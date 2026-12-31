@@ -37,6 +37,19 @@ fn server_side_handshake_meets_the_client() {
 }
 
 #[test]
+fn a_connect_keeps_the_start_of_a_long_name_and_password() {
+    let long = "x".repeat(1000);
+    let Some(FromClient::Connect { name, password, .. }) = parse_from_client(&build_connect(1, 2, &long, &long, "1"))
+    else {
+        panic!("not a connect")
+    };
+    assert_eq!((name.len(), password.len()), (MAX_NAME, MAX_PASSWORD));
+    // The password is still read from after the whole name.
+    let connect = parse_from_client(&build_connect(1, 2, &long, "pw", "1"));
+    assert!(matches!(connect, Some(FromClient::Connect { password, .. }) if password == "pw"));
+}
+
+#[test]
 fn connect_packet_layout() {
     let p = build_connect(1, 2, "stv.tf", "tv", "11138802");
     assert_eq!(&p[..5], &[0xff, 0xff, 0xff, 0xff, b'k']);

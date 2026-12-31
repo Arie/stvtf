@@ -395,11 +395,23 @@ pub enum FromClient {
     },
 }
 
+/// The most bytes kept of a connecting client's name: the engine's `MAX_PLAYER_NAME_LENGTH`.
+pub const MAX_NAME: usize = 32;
+/// The most bytes kept of the password a client gives. A relay's own is shorter, so one cut here
+/// is a wrong one.
+pub const MAX_PASSWORD: usize = 64;
+
 /// Reads one NUL-terminated string at `*pos`, moving past it.
 fn read_cstr(data: &[u8], pos: &mut usize) -> Option<String> {
+    read_cstr_cut(data, pos, usize::MAX)
+}
+
+/// [`read_cstr`], keeping the first `most` bytes of it: what a stranger sends is logged and kept.
+fn read_cstr_cut(data: &[u8], pos: &mut usize, most: usize) -> Option<String> {
     let rest = data.get(*pos..)?;
-    *pos += rest.iter().position(|&b| b == 0)? + 1;
-    Some(until_nul(rest))
+    let len = rest.iter().position(|&b| b == 0)?;
+    *pos += len + 1;
+    Some(String::from_utf8_lossy(&rest[..len.min(most)]).into_owned())
 }
 
 /// Parses what a client sends a server out of band; None for anything else.
@@ -417,8 +429,8 @@ pub fn parse_from_client(data: &[u8]) -> Option<FromClient> {
                 protocol: le_u32(data, CONNECT_PROTOCOL)? as i32,
                 challenge: le_u32(data, CONNECT_CHALLENGE)?,
                 nonce: le_u32(data, CONNECT_NONCE)?,
-                name: read_cstr(data, &mut pos)?,
-                password: read_cstr(data, &mut pos)?,
+                name: read_cstr_cut(data, &mut pos, MAX_NAME)?,
+                password: read_cstr_cut(data, &mut pos, MAX_PASSWORD)?,
             })
         }
         A2S_INFO => {

@@ -18,7 +18,9 @@ connection, so it costs the server no slot. In the library it is `Watch::relay`,
 `RelayConfig`. `relay` does only the relaying and prints only status lines.
 
 - **Password**: `--relay-password`, else `STVTF_RELAY_PASSWORD`, else a random one printed to
-  stderr. An empty password lets anyone in. A wrong one is refused as the server refuses it.
+  stderr. An empty password lets anyone in. A wrong one is refused as the server refuses it. It
+  is logged once a minute per address, of at most 64 addresses a minute; a client's name is cut
+  to 32 bytes and the password it gives to 64.
 - **Full rate**: a relay passes on every frame the server sends, at its `tv_snapshotrate` (66 a
   second with a competitive config). `--hz` only limits the snapshots stvtf prints.
 - **Slots**: 10 clients at once by default (`--relay-slots`, 1 to 255). Each client gets what the
