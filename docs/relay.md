@@ -93,6 +93,10 @@ still be being written.
   where it goes, so at most 30 s of the match; decoding runs at about 500 times game speed.
 - A checkpoint is the string table changes so far, a full update and the frames after it, and
   where the file goes on.
+- A demo keeps at most 1024 checkpoints (over eight hours of play) and 256 MiB of them. Past
+  either, every second one is dropped and they are made half as often from there, so a demo whose
+  ticks leap or keep going back cannot fill the memory. At most 64 are made for a tick that went
+  back.
 - Paused, no frames go out. The clients are not told, so their clock runs on: their full update
   holds the round timers where they are, and playing on they get another. The match's own pauses
   in the demo they are told (`svc_SetPause`).

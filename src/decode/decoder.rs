@@ -81,6 +81,18 @@ pub(crate) enum Entities {
 /// A stream's own baselines (see [`super::scene::View::baselines`]).
 pub(crate) struct Baselines(pub(super) Box<[Baseline; 2]>);
 
+impl Baselines {
+    /// About how many bytes they hold: their entities and those entities' properties.
+    pub(crate) fn bytes(&self) -> usize {
+        use tf_demo_parser::demo::sendprop::SendProp;
+        let of = |b: &Baseline| {
+            let entities = b.keys().filter_map(|k| b.get(k));
+            entities.map(|e| size_of_val(e) + e.props.len() * size_of::<SendProp>()).sum::<usize>()
+        };
+        self.0.iter().map(of).sum()
+    }
+}
+
 pub(crate) struct Decoder {
     pub(super) handler: DemoHandler<Extractor>,
     pub(super) snapshot_hz: f32,

@@ -27,6 +27,13 @@ use crate::sync::lock;
 const EVERY: u32 = 2000;
 /// How long the indexing thread waits at the end of what is written so far.
 const WAIT: Duration = Duration::from_millis(250);
+/// The most checkpoints an index keeps: over eight hours of a 66-tick demo. Past it, or past
+/// [`MAX_BYTES`], every second one is dropped and they are made half as often.
+const MAX_MARKS: usize = 1024;
+/// The most bytes an index's checkpoints hold together.
+const MAX_BYTES: usize = 256 << 20;
+/// The most checkpoints made because the tick went back, as it does at a map change in a demo.
+const MAX_BACK: u32 = 64;
 
 pub(super) struct Checkpoint {
     /// The server tick of the last frame decoded.
@@ -86,6 +93,17 @@ impl Checkpoint {
         })
     }
 
+    /// About how many bytes it holds. The table changes are shared: only their list counts.
+    fn bytes(&self) -> usize {
+        let since: usize = self.since.iter().map(|(_, f)| f.bytes().len()).sum();
+        size_of::<Checkpoint>()
+            + size_of_val(self.tables.as_slice())
+            + self.key.bytes().len()
+            + since
+            + self.round.as_ref().map_or(0, |r| r.bytes().len())
+            + self.baselines.as_ref().map_or(0, Baselines::bytes)
+    }
+
     /// The string table changes up to it, as a client given them would have them.
     pub(super) fn tables(&self) -> Vec<BitBuf> {
         super::cursor::owned(&self.tables)
@@ -95,10 +113,41 @@ impl Checkpoint {
 /// A demo's checkpoints, by tick, made by [`Index::start`] on another thread.
 pub(super) struct Index {
     pub(super) path: PathBuf,
-    marks: Mutex<Vec<Arc<Checkpoint>>>,
+    marks: Mutex<Marks>,
     stop: AtomicBool,
     /// It got to the end of what is written, or cannot be read.
     caught_up: AtomicBool,
+}
+
+/// An index's checkpoints, in the order they were made, and the bytes they hold.
+#[derive(Default)]
+struct Marks {
+    list: Vec<Arc<Checkpoint>>,
+    bytes: usize,
+}
+
+impl Marks {
+    /// Adds `c`. Past [`MAX_MARKS`] or [`MAX_BYTES`] every second checkpoint is dropped, and the
+    /// last ones too while they still hold too much: whether any was.
+    fn add(&mut self, c: Checkpoint) -> bool {
+        self.bytes += c.bytes();
+        self.list.push(Arc::new(c));
+        let full = self.list.len() > MAX_MARKS || self.bytes > MAX_BYTES;
+        if full {
+            let mut n = 0;
+            self.list.retain(|_| {
+                n += 1;
+                n % 2 == 1
+            });
+            self.bytes = self.list.iter().map(|c| c.bytes()).sum();
+            while self.bytes > MAX_BYTES
+                && let Some(c) = self.list.pop()
+            {
+                self.bytes -= c.bytes();
+            }
+        }
+        full
+    }
 }
 
 /// The indexes in use, by demo file: relays playing the same demo (rooms on one match) share one.
@@ -122,7 +171,7 @@ impl Index {
     fn start(path: &Path) -> Arc<Index> {
         let index = Arc::new(Index {
             path: path.to_owned(),
-            marks: Mutex::new(Vec::new()),
+            marks: Mutex::default(),
             stop: AtomicBool::new(false),
             caught_up: AtomicBool::new(false),
         });
@@ -147,11 +196,12 @@ impl Index {
     /// The last checkpoint at or before server tick `tick`.
     pub(super) fn before(&self, tick: i64) -> Option<Arc<Checkpoint>> {
         let marks = lock(&self.marks);
-        marks.iter().rev().find(|c| i64::from(c.tick) <= tick).cloned()
+        marks.list.iter().rev().find(|c| i64::from(c.tick) <= tick).cloned()
     }
 
-    fn add(&self, c: Checkpoint) {
-        lock(&self.marks).push(Arc::new(c));
+    /// Adds a checkpoint; whether some were dropped to make room (see [`Marks::add`]).
+    fn add(&self, c: Checkpoint) -> bool {
+        lock(&self.marks).add(c)
     }
 }
 
@@ -222,10 +272,43 @@ fn after_the_rest() {
     let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 10);
 }
 
+/// At which frames a demo gets a checkpoint: every `every` ticks, and where the tick went back.
+struct Pace {
+    /// Wider than a tick: doubled often enough, no two ticks are this far apart.
+    every: u64,
+    /// The tick of the last checkpoint.
+    last: Option<u32>,
+    /// How many were made because the tick went back.
+    back: u32,
+}
+
+impl Pace {
+    /// Whether a checkpoint is due at a frame of `tick`.
+    fn due(&mut self, tick: u32) -> bool {
+        let Some(last) = self.last else { return true };
+        if tick < last && self.back == MAX_BACK {
+            // No more for going back: the next is `every` ticks from here.
+            self.last = Some(tick);
+            return false;
+        }
+        tick < last || u64::from(tick) >= u64::from(last) + self.every
+    }
+
+    /// One was made at `tick`. If some were `dropped` to make room, they come half as often.
+    fn made(&mut self, tick: u32, dropped: bool) {
+        self.back += u32::from(self.last.is_some_and(|l| tick < l));
+        self.last = Some(tick);
+        if dropped {
+            self.every = self.every.saturating_mul(2);
+        }
+    }
+}
+
 /// Decodes the demo, a checkpoint every `every` ticks, until it ends or the index is dropped.
+/// A demo made to have too many (its ticks leap, or keep going back) gets them less often.
 fn index_demo(path: &Path, index: &Weak<Index>, every: u32) -> Result<()> {
     let mut c = Cursor::open_detached(path)?;
-    let mut last: Option<u32> = None;
+    let mut pace = Pace { every: u64::from(every), last: None, back: 0 };
     loop {
         let Some(ix) = index.upgrade() else { return Ok(()) };
         if ix.stop.load(Ordering::Relaxed) {
@@ -244,11 +327,11 @@ fn index_demo(path: &Path, index: &Weak<Index>, every: u32) -> Result<()> {
             Some(_) => {
                 c.decode();
                 let tick = c.dec.server_tick();
-                if last.is_none_or(|l| tick >= l.saturating_add(every) || tick < l)
+                if pace.due(tick)
                     && let Some(mark) = c.checkpoint()
                 {
-                    last = Some(tick);
-                    ix.add(mark);
+                    let dropped = ix.add(mark);
+                    pace.made(tick, dropped);
                 }
             }
         }
@@ -325,6 +408,89 @@ mod tests {
         c
     }
 
+    fn index_of(path: &Path) -> Arc<Index> {
+        Arc::new(Index {
+            path: path.to_owned(),
+            marks: Mutex::default(),
+            stop: AtomicBool::new(false),
+            caught_up: AtomicBool::new(false),
+        })
+    }
+
+    /// A checkpoint of `bytes` bytes of frame, as far as the caps count.
+    fn mark(tick: u32, bytes: usize) -> Checkpoint {
+        Checkpoint {
+            tick,
+            pos: 0,
+            tables: Vec::new(),
+            key: BitBuf::from_bytes(vec![0; bytes]),
+            since: Vec::new(),
+            first: None,
+            offset: 0,
+            paused: false,
+            round: None,
+            placed: Placed::default(),
+            baselines: None,
+        }
+    }
+
+    /// Feeds `ticks` as a demo's frames would; how many checkpoints were made, and those kept.
+    fn paced(ticks: impl Iterator<Item = u32>, bytes: usize) -> (usize, Marks) {
+        let (mut pace, mut marks, mut made) =
+            (Pace { every: u64::from(EVERY), last: None, back: 0 }, Marks::default(), 0);
+        for tick in ticks {
+            if pace.due(tick) {
+                made += 1;
+                let dropped = marks.add(mark(tick, bytes));
+                pace.made(tick, dropped);
+                assert!(marks.list.len() <= MAX_MARKS && marks.bytes <= MAX_BYTES);
+            }
+        }
+        (made, marks)
+    }
+
+    #[test]
+    fn a_demo_as_long_as_they_come_keeps_every_checkpoint() {
+        // Six hours at 66 ticks a second.
+        let (made, marks) = paced(0..6 * 3600 * 66, 200_000);
+        assert_eq!((made, marks.list.len()), (713, 713));
+        assert!(marks.list.windows(2).all(|w| w[1].tick - w[0].tick == EVERY));
+    }
+
+    #[test]
+    fn hostile_ticks_make_a_bounded_number_of_checkpoints() {
+        const FRAMES: u32 = 2_000_000;
+        // Every frame leaps: a checkpoint each, until they are spread wider than the leaps.
+        let (made, marks) = paced((0..FRAMES).map(|n| n.wrapping_mul(EVERY)), 1000);
+        assert!(made < 20 * MAX_MARKS, "{made} made");
+        assert!(marks.list.len() > MAX_MARKS / 2, "still spread over the demo");
+        // Every other frame goes back to the start.
+        let (made, _) = paced((0..FRAMES).map(|n| if n % 2 == 0 { n } else { 0 }), 1000);
+        assert!(made < 20 * MAX_MARKS, "{made} made");
+        // Back and forth across all ticks there are.
+        let (made, _) = paced((0..FRAMES).map(|n| if n % 2 == 0 { u32::MAX } else { 0 }), 1000);
+        assert!(made < 20 * MAX_MARKS, "{made} made");
+        // Large checkpoints: the bytes they hold are capped too, and one too large is not kept.
+        let (_, marks) = paced((0..2000).map(|n| n * EVERY), MAX_BYTES / 100);
+        assert!(marks.list.len() <= 100 && marks.list.len() > 25, "{} kept", marks.list.len());
+        assert!(paced([0].into_iter(), MAX_BYTES + 1).1.list.is_empty());
+    }
+
+    /// A real demo with a checkpoint at every frame at first: the cap holds, and those kept
+    /// restore as before.
+    #[test]
+    fn a_demo_with_too_many_checkpoints_keeps_some_that_restore() {
+        let path = crate::testing::fixture("tc_hydro.dem");
+        let index = index_of(&path);
+        index_demo(&path, &Arc::downgrade(&index), 1).unwrap();
+        let marks = index.marks.lock().unwrap().list.clone();
+        assert!(marks.len() <= MAX_MARKS && marks.len() > MAX_MARKS / 2, "{} kept", marks.len());
+        assert!(marks.windows(2).all(|w| w[0].tick < w[1].tick));
+        let whole = read_out(Cursor::open_detached(&path).unwrap());
+        let from = read_out(Cursor::restore(&path, &marks[marks.len() / 2]).unwrap());
+        assert_eq!(from.dec.world_compared(), whole.dec.world_compared());
+    }
+
     #[test]
     fn relays_on_one_demo_share_its_index() {
         let path = crate::testing::fixture("ctf_turbine.dem");
@@ -339,14 +505,9 @@ mod tests {
     #[test]
     fn a_cursor_from_a_checkpoint_is_as_one_from_the_start_there() {
         let path = crate::testing::fixture("pl_upward.dem");
-        let index = Arc::new(Index {
-            path: path.clone(),
-            marks: Mutex::new(Vec::new()),
-            stop: AtomicBool::new(false),
-            caught_up: AtomicBool::new(false),
-        });
+        let index = index_of(&path);
         index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
-        let marks = index.marks.lock().unwrap().clone();
+        let marks = index.marks.lock().unwrap().list.clone();
         let mut whole = Cursor::open_detached(&path).unwrap();
         for mark in marks.iter().skip(1).step_by(3) {
             while whole.dec.server_tick() < mark.tick {
@@ -379,12 +540,7 @@ mod tests {
     #[test]
     fn a_checkpoint_handed_over_restores_as_it_was() {
         let path = crate::testing::fixture("pl_upward.dem");
-        let index = Arc::new(Index {
-            path: path.clone(),
-            marks: Mutex::new(Vec::new()),
-            stop: AtomicBool::new(false),
-            caught_up: AtomicBool::new(false),
-        });
+        let index = index_of(&path);
         index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
         let mark = index.before(i64::MAX).unwrap();
         let handed = serde_json::to_string(&mark.handed().unwrap()).unwrap();
@@ -394,12 +550,7 @@ mod tests {
         assert_eq!(a.dec.world_compared(), b.dec.world_compared());
         // A player's own demo has baselines of its own, which are not handed over.
         let pov = crate::testing::fixture("pov_koth_viaduct.dem");
-        let index = Arc::new(Index {
-            path: pov.clone(),
-            marks: Mutex::new(Vec::new()),
-            stop: AtomicBool::new(false),
-            caught_up: AtomicBool::new(false),
-        });
+        let index = index_of(&pov);
         index_demo(&pov, &Arc::downgrade(&index), 300).unwrap();
         assert!(index.before(i64::MAX).unwrap().handed().is_none());
     }
@@ -412,14 +563,9 @@ mod tests {
         // A player's own: its entities enter on baselines of its own, which a checkpoint keeps.
         let pov = crate::testing::fixture("pov_koth_viaduct.dem");
         for path in [demo, live, pov] {
-            let index = Arc::new(Index {
-                path: path.clone(),
-                marks: Mutex::new(Vec::new()),
-                stop: AtomicBool::new(false),
-                caught_up: AtomicBool::new(false),
-            });
+            let index = index_of(&path);
             index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
-            let marks = index.marks.lock().unwrap().clone();
+            let marks = index.marks.lock().unwrap().list.clone();
             assert!(marks.len() >= 3, "{}: {} checkpoints", path.display(), marks.len());
             let whole = read_out(Cursor::open_detached(&path).unwrap());
             // A few, spread out: each reads to the end.
