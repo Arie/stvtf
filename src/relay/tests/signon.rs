@@ -240,3 +240,23 @@ fn a_client_handed_over_is_heard_and_sent_on_from_where_its_connection_was() {
     b.client_sends(13, &messages::tick(5));
     assert_eq!(b.client_state().rx.in_seq, 13);
 }
+
+/// Counting on from them would overflow.
+#[test]
+fn a_client_handed_over_with_sequences_no_connection_has_is_left_out() {
+    let client = |addr: &str, out_seq: i32, in_seq: i32| {
+        serde_json::json!({"addr": addr, "name": "c", "challenge": 1, "nonce": 1, "out_seq": out_seq, "in_seq": in_seq,
+            "in_reliable": 0, "out_reliable": 0})
+    };
+    let clients = [
+        client("127.0.0.1:1", 40, 12),
+        client("127.0.0.1:2", i32::MAX, 12),
+        client("127.0.0.1:3", 40, i32::MIN),
+        client("127.0.0.1:4", -1, 12),
+    ];
+    let h = serde_json::json!({"clients": clients, "backlog": [], "map": "", "build": "", "played": null});
+    let config = RelayConfig { password: String::new(), ..RelayConfig::new("127.0.0.1:0") };
+    let mut next = Hub::new(UdpSocket::bind("127.0.0.1:0").unwrap(), &config);
+    next.take_over(&serde_json::from_value(h).unwrap(), Instant::now()).unwrap();
+    assert_eq!(next.clients.keys().map(SocketAddr::port).collect::<Vec<_>>(), [1]);
+}
