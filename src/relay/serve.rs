@@ -59,9 +59,11 @@ impl fmt::Debug for RelayConfig {
     }
 }
 
-/// A password of letters and digits, hard to guess and easy to type in a console.
+/// A password of letters and digits, hard to guess and easy to type in a console: 50 bits from
+/// the operating system's random source.
 pub fn random_password() -> String {
-    const ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    // 32 characters, so each takes five of the random bits and none is likelier than another.
+    const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
     (0..PASSWORD_LEN)
         .map(|_| char::from(ALPHABET[(crate::net::random_u64() % ALPHABET.len() as u64) as usize]))
         .collect()
@@ -234,5 +236,18 @@ impl Tap for Relay {
 
     fn server_build(&self, build: &str) {
         self.hub().admission.build = build.to_string();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_made_up_password_is_ten_letters_and_digits_and_not_made_twice() {
+        let made: std::collections::HashSet<String> = (0..1000).map(|_| random_password()).collect();
+        assert_eq!(made.len(), 1000);
+        let typed = |p: &String| p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        assert!(made.iter().all(|p| p.len() == PASSWORD_LEN && typed(p)));
     }
 }
