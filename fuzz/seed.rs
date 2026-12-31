@@ -10,8 +10,17 @@ fn main() {
         .iter()
         .flat_map(|name| stvtf::fuzzing::demo_seeds(&std::fs::read(format!("{root}/tests/fixtures/{name}")).unwrap()))
         .collect();
-    for (target, inputs) in [("relay_hub", channel.clone()), ("channel", channel), ("decoder", decoder), ("demo", demo)]
-    {
+    // The start of a demo, for the targets that play one.
+    let base = stvtf::fuzzing::base_demo(&std::fs::read(format!("{root}/tests/fixtures/tc_hydro.dem")).unwrap());
+    let (index, handover) = (stvtf::fuzzing::index_seeds(&base), stvtf::fuzzing::handover_seeds(&base));
+    for (target, inputs) in [
+        ("relay_hub", channel.clone()),
+        ("channel", channel),
+        ("decoder", decoder),
+        ("demo", demo),
+        ("index", index),
+        ("handover", handover),
+    ] {
         let dir = format!("{root}/fuzz/corpus/{target}");
         std::fs::create_dir_all(&dir).unwrap();
         for (n, input) in inputs.iter().enumerate() {

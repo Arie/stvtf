@@ -12,6 +12,10 @@ use crate::net::netchan::{self, FLAG_CHALLENGE, FLAG_RELIABLE, Kind};
 use crate::net::receiver::Receiver;
 use crate::{capture, decode, demo as dem, relay};
 
+mod play;
+
+pub use self::play::{BaseDemo, base_demo, handover, handover_seeds, index, index_pace, index_seeds};
+
 const CHALLENGE: u32 = 7;
 /// In a piece's first byte: the piece goes as it is, not sealed around the rest.
 const RAW: u8 = 1;

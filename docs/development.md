@@ -68,7 +68,8 @@ Two need something outside the repository, so they are ignored unless asked for:
 - `src/hostile.rs`: `STVTF_FUZZ_ROUNDS=100` multiplies how much it tries and `STVTF_FUZZ_SEED=N`
   picks other inputs. CI does both weekly.
 - `fuzz/` holds coverage-guided fuzz targets for the same parsers (`channel`, `client_messages`,
-  `decoder`, `demo`, `out_of_band`, `relay_hub`). CI runs them weekly too and keeps a crash's
+  `decoder`, `demo`, `out_of_band`, `relay_hub`), and for what a relay does with a demo and with
+  a handover (`index`, `index_pace`, `handover`). CI runs them weekly too and keeps a crash's
   input as a build artifact. To run one, with nightly Rust and `cargo install cargo-fuzz`:
 
 ```
@@ -79,6 +80,13 @@ cargo +nightly fuzz run channel
 The starting inputs go to `fuzz/corpus/`, which is not committed. Those of `demo` are short demos
 made from `tc_hydro.dem` and `pov_koth_viaduct.dem`: the header with one small packet each, the
 start up to the data tables, and a few data tables alone. An input is a whole demo file.
+
+`index` puts the first 60 packets of `tc_hydro.dem` together as its input says (a packet left out
+or twice, a frame with another tick), makes its checkpoints and checks that their caps hold. It is
+slow, about one input a second: every input opens the demo twice. `index_pace` gives the same
+caps any ticks and checkpoint sizes without a demo, hundreds of thousands of inputs a minute.
+`handover` reads its input as the JSON a relay hands the next process, takes the clients in (at
+local addresses, whatever it says) and goes on from its checkpoint.
 
 ## Tools
 

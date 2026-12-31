@@ -35,6 +35,8 @@ mod tuning;
 mod voice;
 
 pub use self::index::Warm;
+#[cfg(fuzzing)]
+pub(crate) use self::index::fuzz;
 pub use self::light::Light;
 pub use self::names::Names;
 pub use self::notes::Note;

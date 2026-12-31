@@ -60,6 +60,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "index"
+path = "fuzz_targets/index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "index_pace"
+path = "fuzz_targets/index_pace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handover"
+path = "fuzz_targets/handover.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "seed"
 path = "seed.rs"
 test = false

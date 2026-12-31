@@ -120,19 +120,28 @@ pub(super) struct Index {
 }
 
 /// An index's checkpoints, in the order they were made, and the bytes they hold.
-#[derive(Default)]
 struct Marks {
     list: Vec<Arc<Checkpoint>>,
     bytes: usize,
+    /// The most it keeps, and the most bytes: [`MAX_MARKS`] and [`MAX_BYTES`], or less under
+    /// test.
+    most: usize,
+    most_bytes: usize,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Marks { list: Vec::new(), bytes: 0, most: MAX_MARKS, most_bytes: MAX_BYTES }
+    }
 }
 
 impl Marks {
-    /// Adds `c`. Past [`MAX_MARKS`] or [`MAX_BYTES`] every second checkpoint is dropped, and the
-    /// last ones too while they still hold too much: whether any was.
+    /// Adds `c`. Past `most` or `most_bytes` every second checkpoint is dropped, and the last
+    /// ones too while they still hold too much: whether any was.
     fn add(&mut self, c: Checkpoint) -> bool {
         self.bytes += c.bytes();
         self.list.push(Arc::new(c));
-        let full = self.list.len() > MAX_MARKS || self.bytes > MAX_BYTES;
+        let full = self.list.len() > self.most || self.bytes > self.most_bytes;
         if full {
             let mut n = 0;
             self.list.retain(|_| {
@@ -140,7 +149,7 @@ impl Marks {
                 n % 2 == 1
             });
             self.bytes = self.list.iter().map(|c| c.bytes()).sum();
-            while self.bytes > MAX_BYTES
+            while self.bytes > self.most_bytes
                 && let Some(c) = self.list.pop()
             {
                 self.bytes -= c.bytes();
@@ -182,7 +191,7 @@ impl Index {
         std::thread::spawn(move || {
             let _span = span.entered();
             after_the_rest();
-            if let Err(e) = index_demo(&path, &weak, EVERY) {
+            if let Err(e) = index_demo(&path, &weak, EVERY, true) {
                 tracing::debug!("indexing {}: {e:#}", path.display());
             }
             // Nothing more comes, whether it ended or could not be read.
@@ -304,9 +313,10 @@ impl Pace {
     }
 }
 
-/// Decodes the demo, a checkpoint every `every` ticks, until it ends or the index is dropped.
-/// A demo made to have too many (its ticks leap, or keep going back) gets them less often.
-fn index_demo(path: &Path, index: &Weak<Index>, every: u32) -> Result<()> {
+/// Decodes the demo, a checkpoint every `every` ticks, until it ends or the index is dropped;
+/// without `follow`, also at the end of what is written so far. A demo made to have too many
+/// checkpoints (its ticks leap, or keep going back) gets them less often.
+fn index_demo(path: &Path, index: &Weak<Index>, every: u32, follow: bool) -> Result<()> {
     let mut c = Cursor::open_detached(path)?;
     let mut pace = Pace { every: u64::from(every), last: None, back: 0 };
     loop {
@@ -321,6 +331,9 @@ fn index_demo(path: &Path, index: &Weak<Index>, every: u32) -> Result<()> {
             }
             None => {
                 ix.caught_up.store(true, Ordering::Relaxed);
+                if !follow {
+                    return Ok(());
+                }
                 std::thread::sleep(WAIT);
             }
             Some(NOT_A_FRAME) => c.skip_next(),
@@ -391,6 +404,9 @@ impl Cursor {
         Ok(c)
     }
 }
+
+#[cfg(fuzzing)]
+pub(crate) mod fuzz;
 
 #[cfg(test)]
 mod tests {
@@ -482,7 +498,7 @@ mod tests {
     fn a_demo_with_too_many_checkpoints_keeps_some_that_restore() {
         let path = crate::testing::fixture("tc_hydro.dem");
         let index = index_of(&path);
-        index_demo(&path, &Arc::downgrade(&index), 1).unwrap();
+        index_demo(&path, &Arc::downgrade(&index), 1, true).unwrap();
         let marks = index.marks.lock().unwrap().list.clone();
         assert!(marks.len() <= MAX_MARKS && marks.len() > MAX_MARKS / 2, "{} kept", marks.len());
         assert!(marks.windows(2).all(|w| w[0].tick < w[1].tick));
@@ -506,7 +522,7 @@ mod tests {
     fn a_cursor_from_a_checkpoint_is_as_one_from_the_start_there() {
         let path = crate::testing::fixture("pl_upward.dem");
         let index = index_of(&path);
-        index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
+        index_demo(&path, &Arc::downgrade(&index), 300, true).unwrap();
         let marks = index.marks.lock().unwrap().list.clone();
         let mut whole = Cursor::open_detached(&path).unwrap();
         for mark in marks.iter().skip(1).step_by(3) {
@@ -541,7 +557,7 @@ mod tests {
     fn a_checkpoint_handed_over_restores_as_it_was() {
         let path = crate::testing::fixture("pl_upward.dem");
         let index = index_of(&path);
-        index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
+        index_demo(&path, &Arc::downgrade(&index), 300, true).unwrap();
         let mark = index.before(i64::MAX).unwrap();
         let handed = serde_json::to_string(&mark.handed().unwrap()).unwrap();
         let taken = Checkpoint::taken(&serde_json::from_str(&handed).unwrap()).unwrap();
@@ -551,7 +567,7 @@ mod tests {
         // A player's own demo has baselines of its own, which are not handed over.
         let pov = crate::testing::fixture("pov_koth_viaduct.dem");
         let index = index_of(&pov);
-        index_demo(&pov, &Arc::downgrade(&index), 300).unwrap();
+        index_demo(&pov, &Arc::downgrade(&index), 300, true).unwrap();
         assert!(index.before(i64::MAX).unwrap().handed().is_none());
     }
 
@@ -564,7 +580,7 @@ mod tests {
         let pov = crate::testing::fixture("pov_koth_viaduct.dem");
         for path in [demo, live, pov] {
             let index = index_of(&path);
-            index_demo(&path, &Arc::downgrade(&index), 300).unwrap();
+            index_demo(&path, &Arc::downgrade(&index), 300, true).unwrap();
             let marks = index.marks.lock().unwrap().list.clone();
             assert!(marks.len() >= 3, "{}: {} checkpoints", path.display(), marks.len());
             let whole = read_out(Cursor::open_detached(&path).unwrap());

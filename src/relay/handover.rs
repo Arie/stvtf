@@ -45,6 +45,17 @@ impl Handover {
     }
 }
 
+#[cfg(fuzzing)]
+impl Handover {
+    /// Puts every client at a local address nothing listens on: a relay taking them over sends
+    /// to them, and a fuzzed handover names any address.
+    pub(super) fn keep_local(&mut self) {
+        for (n, c) in self.clients.iter_mut().enumerate() {
+            c.addr = SocketAddr::from(([127, 1, (n >> 8) as u8, n as u8], 9));
+        }
+    }
+}
+
 /// A client's connection: who it is and where its packets and ours are.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct HandedClient {
