@@ -1,0 +1,5 @@
+rules:
+  # The audit (pedantic) asks for `uses: $/...` in place of `uses: ./...` for the setup-mise
+  # action. actionlint 1.7.12 rejects that syntax. Turn the audit on once actionlint accepts it.
+  self-repository:
+    disable: true

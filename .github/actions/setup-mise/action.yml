@@ -1,0 +1,16 @@
+# The one place CI pins mise, and mise.toml's min_version is not above it. The tools come from
+# mise.toml and mise.lock, by checksum.
+name: Setup mise
+description: Install the pinned mise and the tools of mise.toml.
+inputs:
+  tools:
+    description: The tools to install, space-separated. All of mise.toml's when empty.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        # Pinned to the version stv.tf's CI uses.
+        version: 2026.12.5
+        install_args: ${{ inputs.tools }}
