@@ -1,0 +1,4 @@
+# The secret scan of the git hooks (hk.pkl); `betterleaks git -c .betterleaks.toml .` scans the
+# history. Nothing is skipped beyond the default config.
+[extend]
+useDefault = true

@@ -1,0 +1,81 @@
+amends "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Builtins.pkl"
+
+// The git hooks. `mise run setup` installs them with `hk install --mise`, which runs hk through
+// `mise x`. The steps call mise themselves too, so `hk check` works from a shell without it.
+
+// mise.toml's `check` task lists the quick checks: rustfmt, clippy and the linters.
+local checks = new Mapping<String, Step> {
+  ["quick-checks"] {
+    check = "mise run check"
+  }
+}
+
+// The same after rustfmt has formatted. Only `hk fix` does that: a commit is checked, not
+// rewritten.
+local fixes = new Mapping<String, Step> {
+  ["quick-checks"] {
+    check = "mise run check"
+    fix = "cargo +nightly fmt --all && mise run check"
+  }
+}
+
+// Recordings and data the tests compare byte for byte, and lockfiles. The whitespace fixers and
+// the large-file check leave them alone.
+local untouchedBytes = List(
+  "tests/fixtures/**",
+  "assets/**",
+  "Cargo.lock",
+  "fuzz/Cargo.lock",
+  "mise.lock"
+)
+
+// Run by the hk binary itself, no other program needed.
+local utils = new Mapping<String, Step> {
+  // Two trailing spaces are a line break in Markdown.
+  ["trailing-whitespace"] = (Builtins.trailing_whitespace) { exclude = untouchedBytes + List("**/*.md") }
+  ["end-of-file"] = (Builtins.newlines) { exclude = untouchedBytes }
+  ["check-merge-conflict"] = Builtins.check_merge_conflict
+  // Over 500 KB: a stray capture or build output. The fixtures are recordings and are that big.
+  ["check-added-large-files"] = (Builtins.check_added_large_files) { exclude = untouchedBytes }
+}
+
+local secrets = new Mapping<String, Step> {
+  // A secret committed in plain text. Given file paths, betterleaks looks for its config beside
+  // each file, so it is pointed at the one in the root.
+  ["betterleaks"] = (Builtins.betterleaks) {
+    prefix = List("mise", "x", "--")
+    env { ["BETTERLEAKS_CONFIG"] = ".betterleaks.toml" }
+    batch = true
+  }
+}
+
+hooks {
+  // fix: the whitespace steps repair what is staged. Work goes straight to main here, so there
+  // is no no_commit_to_branch step.
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ...checks
+      ...utils
+      ...secrets
+    }
+  }
+  // By hand: `hk check` (changes nothing) and `hk fix`, both with --all for every file.
+  ["check"] {
+    steps {
+      ...checks
+      ...utils
+      ...secrets
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ...fixes
+      ...utils
+      ...secrets
+    }
+  }
+}

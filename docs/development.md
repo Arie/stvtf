@@ -20,19 +20,31 @@
 ## Checks
 
 Install Rust with [rustup](https://rustup.rs). `rust-toolchain.toml` picks stable with `rustfmt`
-and `clippy`; older Rust versions aren't supported. CI (`.github/workflows/ci.yml`) runs:
+and `clippy`; older Rust versions aren't supported. [mise](https://mise.jdx.dev) installs the
+other programs the checks use: `mise.toml` pins each version and `mise.lock` its checksums
+(`mise lock` after a change there).
+
+```
+mise run setup          # once per clone: the tools and the git hooks
+mise run check          # the quick checks: the first two below, cargo-machete, actionlint, zizmor
+mise run test           # those, then the tests, the docs and cargo-deny
+```
+
+CI (`.github/workflows/ci.yml`) runs:
 
 ```
 cargo +nightly fmt --all --check                           # format (rustfmt.toml; nightly for import grouping)
 cargo clippy --all-targets --locked -- -D warnings         # lint (lint set in Cargo.toml [lints])
 cargo test --locked                                        # tests
 RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked    # the library's docs build
-cargo deny check                                           # advisories and licenses (cargo install cargo-deny)
+cargo deny check                                           # advisories and licenses (deny.toml)
+cargo machete                                              # dependencies no code uses
 ```
 
-`ln -s ../../.githooks/pre-commit .git/hooks/pre-commit` runs fmt and clippy before each commit
-(not `core.hooksPath`, which would replace any global git hooks). Dependabot opens weekly update
-pull requests.
+The git hooks ([hk](https://hk.jdx.dev), `hk.pkl`) run `mise run check` before each commit,
+repair trailing whitespace and a missing last newline in what is staged, and stop a commit with
+merge conflict markers, a file over 500 KB outside `tests/fixtures` or a secret (betterleaks).
+`hk check --all` runs them over every file. Dependabot opens weekly update pull requests.
 
 ## Tests
 

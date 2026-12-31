@@ -28,8 +28,8 @@ hk = { version = "2.18.0", os = ["linux", "macos/arm64"] }
 betterleaks = "2.0.3"
 
 [tasks.setup]
-description = "Install the tools"
-run = "mise install"
+description = "Install the tools and the git hooks"
+run = ["mise install", "hk install --mise"]
 
 [tasks.check]
 description = "Run the quick checks, as the pre-commit hook does"
