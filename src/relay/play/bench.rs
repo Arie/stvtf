@@ -123,7 +123,7 @@ impl Relay {
         let now = Instant::now();
         let addrs: Vec<SocketAddr> = (0..clients).map(Self::addr).collect();
         for (i, addr) in addrs.iter().enumerate() {
-            let mut client = Client::new(format!("bench{i}"), hub.admission.challenge(*addr), 1, now);
+            let mut client = Client::new(format!("bench{i}"), hub.admission.challenge(*addr, now), 1, now);
             client.set_phase(Phase::Active, now);
             let acked = if spread { earlier[i % earlier.len()] } else { base };
             client.frames.push_back(acked);
@@ -174,7 +174,7 @@ impl Relay {
         let now = Instant::now();
         let connected = messages::signonstate(Signon::Connected, -1);
         for (i, addr) in self.addrs.iter().enumerate() {
-            let challenge = self.hub.admission.challenge(*addr);
+            let challenge = self.hub.admission.challenge(*addr, now);
             self.hub.clients.insert(*addr, Client::new(format!("bench{i}"), challenge, 1, now));
             let header = OutHeader { sequence: 1, ack: 0, challenge, reliable_state: 0 };
             let packet = netchan::build_packet(&header, None, Some(&connected));

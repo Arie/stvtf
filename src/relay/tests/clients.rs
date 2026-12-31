@@ -9,6 +9,26 @@ fn the_accept_goes_again_when_a_client_asks_again() {
     assert_eq!(b.client_state().cursor, 3, "the same connection, not a new one");
 }
 
+/// The challenge an address is given changes every half minute; a client's own stays.
+#[test]
+fn a_client_in_is_read_and_let_in_again_long_after_its_challenge_was_given() {
+    let mut b = Bench::new("", 1);
+    b.connect();
+    let later = Instant::now() + Duration::from_mins(10);
+    let header = OutHeader { sequence: 1, ack: 0, challenge: b.challenge, reliable_state: 0 };
+    let packet = netchan::build_packet(&header, None, Some(&messages::signonstate(Signon::Connected, -1)));
+    b.hub.datagram(b.addr, &packet, later);
+    assert_eq!(b.client_state().rx.in_seq, 1, "read");
+    // It asks to connect again: with a new challenge it is a new connection, as its packets
+    // will carry that one.
+    b.client_state().cursor = 3;
+    b.challenge = b.hub.admission.challenge(b.addr, later);
+    let connect = b.connect_packet("", handshake::PROTOCOL_VERSION);
+    b.hub.datagram(b.addr, &connect, later);
+    assert_eq!(b.reply()[4], b'B');
+    assert_eq!((b.client_state().cursor, b.client_state().challenge), (0, b.challenge));
+}
+
 #[test]
 fn a_connect_of_another_protocol_is_refused_saying_ours() {
     let mut b = Bench::new("", 1);

@@ -22,7 +22,7 @@ impl FuzzBench {
         let config = RelayConfig { password: String::new(), ..RelayConfig::new("127.0.0.1:0") };
         let mut hub = Hub::new(sock, &config);
         let now = Instant::now();
-        let challenge = hub.admission.challenge(client);
+        let challenge = hub.admission.challenge(client, now);
         hub.clients.insert(client, Client::new("fuzz".to_string(), challenge, 1, now));
         FuzzBench { hub, client, challenge, now }
     }

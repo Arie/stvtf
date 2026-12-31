@@ -66,7 +66,7 @@ impl Bench {
         let client = UdpSocket::bind("127.0.0.1:0").unwrap();
         client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let addr = client.local_addr().unwrap();
-        let challenge = hub.admission.challenge(addr);
+        let challenge = hub.admission.challenge(addr, Instant::now());
         Bench { hub, client, addr, challenge, nonce: 7 }
     }
 
