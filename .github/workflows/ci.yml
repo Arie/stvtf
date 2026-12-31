@@ -19,17 +19,19 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# No checkout keeps its credentials: the builds run every dependency's build script, which could
+# read them. rustup installs the toolchain of rust-toolchain.toml (stable, with rustfmt and
+# clippy). Actions are pinned by commit; Dependabot bumps the SHA and the version comment together.
 jobs:
   fmt:
     name: Format
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: no tags, so Dependabot leaves it
         with:
-          # Import grouping (rustfmt.toml) is a nightly rustfmt option; the code builds on stable.
-          toolchain: nightly
-          components: rustfmt
+          persist-credentials: false
+      # Import grouping (rustfmt.toml) is a nightly rustfmt option; the code builds on stable.
+      - run: rustup toolchain install nightly --profile minimal --component rustfmt
       - run: cargo +nightly fmt --all --check
 
   clippy:
@@ -37,10 +39,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: no tags, so Dependabot leaves it
         with:
-          toolchain: stable
-          components: clippy
+          persist-credentials: false
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --all-targets --locked -- -D warnings
 
@@ -49,9 +50,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: no tags, so Dependabot leaves it
         with:
-          toolchain: stable
+          persist-credentials: false
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Not --release: overflow and debug checks stay on, and dependencies are optimized anyway.
       - run: cargo test --locked
@@ -64,9 +65,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: no tags, so Dependabot leaves it
         with:
-          toolchain: stable
+          persist-credentials: false
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked --lib hostile
         env:
@@ -84,9 +85,10 @@ jobs:
         target: [channel, out_of_band, client_messages, relay_hub, decoder, demo]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: no tags, so Dependabot leaves it
         with:
-          toolchain: nightly
+          persist-credentials: false
+      # Stable installs cargo-fuzz, nightly builds and runs the targets.
+      - run: rustup toolchain install && rustup toolchain install nightly --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
@@ -94,7 +96,9 @@ jobs:
       - run: cargo +nightly run --quiet --manifest-path fuzz/Cargo.toml --bin seed
         env:
           RUSTFLAGS: --cfg fuzzing
-      - run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=300 -timeout=20 -rss_limit_mb=4096
+      - run: cargo +nightly fuzz run "$TARGET" -- -max_total_time=300 -timeout=20 -rss_limit_mb=4096
+        env:
+          TARGET: ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -106,9 +110,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: no tags, so Dependabot leaves it
         with:
-          toolchain: stable
+          persist-credentials: false
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo doc --no-deps --locked
         env:
@@ -119,4 +123,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
