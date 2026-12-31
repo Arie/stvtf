@@ -820,6 +820,7 @@ dependencies = [
  "ctrlc",
  "divan",
  "flate2",
+ "getrandom",
  "md5",
  "rustix",
  "serde",

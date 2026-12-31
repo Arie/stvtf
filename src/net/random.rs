@@ -1,10 +1,6 @@
-//! Random numbers for the protocol's nonces and challenges.
+//! Random numbers for the protocol's nonces and challenges, and for passwords.
 
-use std::hash::{BuildHasher, RandomState};
-use std::time::Instant;
-
-/// Unpredictable bits: `RandomState` is keyed from the OS random source, so no extra dependency
-/// is needed.
+/// Unpredictable bits from the operating system's random source.
 pub(crate) fn random_u64() -> u64 {
-    RandomState::new().hash_one(Instant::now())
+    getrandom::u64().expect("internal error: the operating system gave no random bytes")
 }

@@ -19,6 +19,10 @@ use crate::net::messages::{self, Signon};
 /// Shown in the console of a client left out of a handover.
 const RESTARTING: &str = "stv.tf: restarting, retry";
 
+/// The highest packet sequence a client is taken over with: half of what the counter holds,
+/// which a connection reaches after months.
+const MAX_SEQ: i32 = i32::MAX / 2;
+
 /// A relay's clients and what they have, for [`Relay::take_over`](super::Relay::take_over).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Handover {
@@ -38,6 +42,17 @@ impl Handover {
     /// How many clients are handed over.
     pub fn clients(&self) -> usize {
         self.clients.len()
+    }
+}
+
+#[cfg(fuzzing)]
+impl Handover {
+    /// Puts every client at a local address nothing listens on: a relay taking them over sends
+    /// to them, and a fuzzed handover names any address.
+    pub(super) fn keep_local(&mut self) {
+        for (n, c) in self.clients.iter_mut().enumerate() {
+            c.addr = SocketAddr::from(([127, 1, (n >> 8) as u8, n as u8], 9));
+        }
     }
 }
 
@@ -172,7 +187,8 @@ impl Hub {
     }
 
     /// Takes in the clients of `h`: each has all of its backlog and waits for a full update.
-    /// None if the backlog cannot be decoded.
+    /// One whose packet sequences no connection has is left out. None if the backlog cannot be
+    /// decoded.
     pub(super) fn take_over(&mut self, h: &Handover, now: Instant) -> Option<()> {
         let b64 = base64::engine::general_purpose::STANDARD;
         let mut backlog = Backlog::new();
@@ -189,7 +205,8 @@ impl Hub {
         self.admission.map.clone_from(&h.map);
         self.admission.build.clone_from(&h.build);
         self.out.split_group = h.split_group;
-        for hc in &h.clients {
+        let in_range = |seq: i32| (0..=MAX_SEQ).contains(&seq);
+        for hc in h.clients.iter().filter(|hc| in_range(hc.out_seq) && in_range(hc.in_seq)) {
             let mut c = Client::new(hc.name.clone(), hc.challenge, hc.nonce, now);
             c.out_seq = hc.out_seq;
             c.rx.in_seq = hc.in_seq;

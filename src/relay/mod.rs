@@ -53,4 +53,6 @@ mod fuzz_bench;
 mod tests;
 
 #[cfg(fuzzing)]
-pub(crate) use self::fuzz_bench::FuzzBench;
+pub(crate) use self::fuzz_bench::{FuzzBench, handover_seed, take_over};
+#[cfg(fuzzing)]
+pub(crate) use self::play::fuzz as play_fuzz;

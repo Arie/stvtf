@@ -18,7 +18,9 @@ connection, so it costs the server no slot. In the library it is `Watch::relay`,
 `RelayConfig`. `relay` does only the relaying and prints only status lines.
 
 - **Password**: `--relay-password`, else `STVTF_RELAY_PASSWORD`, else a random one printed to
-  stderr. An empty password lets anyone in. A wrong one is refused as the server refuses it.
+  stderr. An empty password lets anyone in. A wrong one is refused as the server refuses it. It
+  is logged once a minute per address, of at most 64 addresses a minute; a client's name is cut
+  to 32 bytes and the password it gives to 64.
 - **Full rate**: a relay passes on every frame the server sends, at its `tv_snapshotrate` (66 a
   second with a competitive config). `--hz` only limits the snapshots stvtf prints.
 - **Slots**: 10 clients at once by default (`--relay-slots`, 1 to 255). Each client gets what the
@@ -32,7 +34,9 @@ connection, so it costs the server no slot. In the library it is `Watch::relay`,
   srcds, and a connect with a wrong challenge gets no reply at all. The one exception is the
   challenge a game client asks for to connect: its 20-byte request gets 28 bytes, as from a
   server, and a shorter request gets no reply. The challenges are derived
-  from the address with a secret key, so nothing is stored before a client connects.
+  from the address and the time with a secret key, so nothing is stored before a client connects.
+  An address gets a new one every 30 s and the one before is still taken, so one overheard is of
+  use for a minute at most. A client that is in keeps the challenge it connected with.
 - **Log**: a line each through `tracing` (the CLI writes them to stderr) for a
   client that connects, gives a wrong password, leaves, times out (how long it was silent, and
   which phase it was in for how long) or is dropped for not taking its reliable data, by its name and its address less the last part; and, of a
@@ -93,6 +97,10 @@ still be being written.
   where it goes, so at most 30 s of the match; decoding runs at about 500 times game speed.
 - A checkpoint is the string table changes so far, a full update and the frames after it, and
   where the file goes on.
+- A demo keeps at most 1024 checkpoints (over eight hours of play) and 256 MiB of them. Past
+  either, every second one is dropped and they are made half as often from there, so a demo whose
+  ticks leap or keep going back cannot fill the memory. At most 64 are made for a tick that went
+  back.
 - Paused, no frames go out. The clients are not told, so their clock runs on: their full update
   holds the round timers where they are, and playing on they get another. The match's own pauses
   in the demo they are told (`svc_SetPause`).
