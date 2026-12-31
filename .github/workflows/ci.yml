@@ -134,6 +134,18 @@ jobs:
           tools: cargo-deny
       - run: cargo deny check
 
+  machete:
+    name: Unused dependencies (cargo-machete)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mise
+        with:
+          tools: aqua:bnjbvr/cargo-machete
+      - run: cargo machete
+
   # The workflows themselves, and mise.lock against mise.toml.
   lint:
     name: Workflows (actionlint, zizmor) and mise.lock
