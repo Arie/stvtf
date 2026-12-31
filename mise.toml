@@ -1,0 +1,56 @@
+# `mise run setup` once per clone, then `mise run check` (quick) or `mise run test` (what CI
+# runs). CI pins mise in .github/actions/setup-mise.
+min_version = "2026.12.5"
+
+[settings]
+# Versions and checksums go in mise.lock, so every machine and CI install the same files.
+# `mise lock` rewrites it after a change here.
+lockfile = true
+# Pinned: left alone, mise locks whichever platforms the lockfile already holds.
+lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64"]
+
+# Rust is not here: rustup installs it from rust-toolchain.toml, the latest stable everywhere
+# (and nightly for rustfmt), which is a choice.
+[tools]
+# Advisories, licences and sources of the dependencies. Config: deny.toml. No build for Intel Macs.
+cargo-deny = { version = "0.22.3", os = ["linux", "macos/arm64"] }
+# Dependencies in Cargo.toml that no code uses.
+"aqua:bnjbvr/cargo-machete" = "0.10.1"
+# Lints the workflows. It runs shellcheck over each `run:` script when it is on PATH.
+actionlint = "1.7.12"
+shellcheck = "0.12.0"
+# A security audit of the workflows.
+zizmor = "1.33.1"
+# Runs the git hooks (hk.pkl). The version is also in hk.pkl's two package lines.
+# No build for Intel Macs.
+hk = { version = "2.18.0", os = ["linux", "macos/arm64"] }
+# The secret scan in the hooks. Config: .betterleaks.toml.
+betterleaks = "2.0.3"
+
+[tasks.setup]
+description = "Install the tools"
+run = "mise install"
+
+[tasks.check]
+description = "Run the quick checks, as the pre-commit hook does"
+run = [
+  "cargo +nightly fmt --all --check",
+  "cargo clippy --all-targets --locked --quiet -- -D warnings",
+  "cargo machete",
+  "shellcheck .githooks/pre-commit",
+  "actionlint",
+  "zizmor --offline --quiet .github",
+]
+
+[tasks.test]
+description = "Run what CI runs on a push: the quick checks, the tests, the docs and cargo-deny"
+depends = ["check"]
+run = [
+  "cargo test --locked",
+  "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked",
+  "cargo deny check",
+]
+
+[tasks.lock-check]
+description = "Check that mise.lock matches mise.toml"
+run = "mise lock --check"
